@@ -1,0 +1,723 @@
+<!doctype html>
+<html lang="ko"><head>
+    <script>
+      (function() {
+        // Capture host references before any artifact code runs: Window.parent
+        // is [Replaceable] (a top-level `var parent` in artifact code would
+        // replace the accessor with a data property), and a top-level
+        // `const crypto` would shadow the global — either would otherwise
+        // silently break the bridge for artifacts that worked before.
+        const realParent = window.parent;
+        const downloadTarget = '/';
+        const cryptoObj = window.crypto;
+        const RealURL = URL;
+        const realDecodeURIComponent = decodeURIComponent;
+        const RealTextEncoder = TextEncoder;
+        const realAtob = atob;
+        const realHistory = window.history;
+        const RealHashChangeEvent = window.HashChangeEvent;
+        const realDispatchEvent = window.dispatchEvent.bind(window);
+        // html-to-image is only used by takeScreenshot: fetched on first use, not as a
+        // parser-blocking tag. Native fetch, captured before the proxy override below.
+        const realFetch = typeof window.fetch === 'function' ? window.fetch.bind(window) : null;
+        const HTML_TO_IMAGE_SRC = "https://cdnjs.cloudflare.com/ajax/libs/html-to-image/1.11.13/html-to-image.min.js";
+        const HTML_TO_IMAGE_INTEGRITY = "sha512-iZ2ORl595Wx6miw+GuadDet4WQbdSWS3JLMoNfY8cRGoEFy6oT3G9IbcrBeL6AfkgpA51ETt/faX6yLV+/gFJg==";
+        let htmlToImageLoad = null;
+        const loadHtmlToImage = () => {
+          if (!htmlToImageLoad) {
+            htmlToImageLoad = (realFetch
+              ? realFetch(HTML_TO_IMAGE_SRC, { integrity: HTML_TO_IMAGE_INTEGRITY, credentials: 'omit', referrerPolicy: 'no-referrer' })
+              : Promise.reject(new Error('fetch unavailable'))
+            )
+              .then((res) => {
+                if (!res.ok) throw new Error('html-to-image failed to load (' + res.status + ')');
+                return res.text();
+              })
+              .then((source) => {
+                // UMD bundle: hide the artifact's AMD/CommonJS globals so it takes the
+                // window-global branch; inline script text runs synchronously on insert.
+                const hidden = ['define', 'module', 'exports'].map((k) => {
+                  const entry = { k, own: Object.prototype.hasOwnProperty.call(window, k), v: window[k] };
+                  try { window[k] = undefined; } catch (e) {}
+                  return entry;
+                });
+                try {
+                  const el = document.createElement('script');
+                  el.text = source;
+                  (document.head || document.documentElement).appendChild(el);
+                } finally {
+                  hidden.forEach(({ k, own, v }) => {
+                    try { if (own) { window[k] = v; } else { delete window[k]; } } catch (e) {}
+                  });
+                }
+                if (!window.htmlToImage) throw new Error('html-to-image unavailable after load');
+                return window.htmlToImage;
+              });
+            // A failed load may be transient; let the next screenshot retry.
+            htmlToImageLoad.catch(() => { htmlToImageLoad = null; });
+          }
+          return htmlToImageLoad;
+        };
+        // crypto.randomUUID exists only in Secure Contexts; fall back to a
+        // unique non-crypto id elsewhere (http://LAN-IP dev flows) —
+        // uniqueness is what the bridge needs, unpredictability is
+        // defense-in-depth on top of the source guards.
+        const newRequestId =
+          cryptoObj && typeof cryptoObj.randomUUID === "function"
+            ? function () { return cryptoObj.randomUUID(); }
+            : function () { return Date.now() + "-" + Math.random(); };
+
+        // Bridge request ids are crypto-random (not sequential) so they
+        // cannot be predicted by other frames in the tab.
+        let callbacksMap = new Map();
+        let streamControllers = new Map();
+        
+        window.claude = {
+          complete: (prompt) => {
+            return new Promise((resolve, reject) => {
+              const id = newRequestId();
+              callbacksMap.set(id, { resolve, reject });
+              realParent.postMessage({ type: 'claudeComplete', id, prompt }, '*');
+            });
+          }
+        };
+
+        // storage.get and .list calls not yet answered, read by the parent at this frame's 'load' (an answer may restyle the page); counted
+        // here, not there, because WebKit can run this frame's 'load' in the parent before a message posted while parsing has arrived.
+        let storageReadsOut = 0;
+        try { Object.defineProperty(window, '__storageReadsOut', { configurable: true, get: () => storageReadsOut }); } catch (e) {}
+        window.storage = {
+          get: (key, shared = false) => {
+            return new Promise((resolve, reject) => {
+              const id = newRequestId();
+              callbacksMap.set(id, { resolve, reject });
+              realParent.postMessage({ type: 'storageGet', id, key, shared }, '*');
+              storageReadsOut += 1;
+            });
+          },
+          set: (key, value, shared = false) => {
+            return new Promise((resolve, reject) => {
+              const id = newRequestId();
+              callbacksMap.set(id, { resolve, reject });
+              realParent.postMessage({ type: 'storageSet', id, key, value, shared }, '*');
+            });
+          },
+          delete: (key, shared = false) => {
+            return new Promise((resolve, reject) => {
+              const id = newRequestId();
+              callbacksMap.set(id, { resolve, reject });
+              realParent.postMessage({ type: 'storageDelete', id, key, shared }, '*');
+            });
+          },
+          list: (prefix, shared = false) => {
+            return new Promise((resolve, reject) => {
+              const id = newRequestId();
+              callbacksMap.set(id, { resolve, reject });
+              realParent.postMessage({ type: 'storageList', id, prefix, shared }, '*');
+              storageReadsOut += 1;
+            });
+          }
+        };
+
+        // Same as installObjectUrlProxy in @ant/chat's sandboxObjectUrlProxy.ts, which gives the reasons; change both together.
+        const blobsByUrl = new Map();
+        const realCreateObjectURL = URL.createObjectURL;
+        const realRevokeObjectURL = URL.revokeObjectURL;
+        const hasNoOrigin = window.origin === "null";
+        URL.createObjectURL = (blob) => {
+          const type = String(blob?.type);
+          const url = !hasNoOrigin && /^image[/](png|jpe?g|gif|webp|avif|bmp|hei[cf])$/.test(type)
+            ? realCreateObjectURL(blob.slice(0, blob.size, type))
+            : `blob-request://blob-${Date.now()}-${Math.random()}`;
+          blobsByUrl.set(url, blob);
+          return url;
+        };
+        URL.revokeObjectURL = (url) => {
+          setTimeout(() => blobsByUrl.delete(url));
+          realRevokeObjectURL(url);
+        };
+
+        // Override global fetch with streaming support
+        window.fetch = (url, init = {}) => {
+          return new Promise((resolve, reject) => {
+            const id = newRequestId();
+            const channelId = `fetch-${id}-${Date.now()}`;
+            
+            callbacksMap.set(id, { 
+              resolve: (response) => {
+                // Null-body statuses: Response(stream, {status: 204}) throws
+                // per the Fetch spec, which would escape this resolver and
+                // hang the artifact's await forever.
+                if (response.status === 204 || response.status === 205 || response.status === 304) {
+                  try {
+                    resolve(new Response(null, {
+                      status: response.status,
+                      statusText: response.statusText,
+                      headers: response.headers
+                    }));
+                  } catch (err) {
+                    // Invalid statusText/header bytes can throw here too.
+                    reject(new TypeError(
+                      'Bridge fetch: unconstructable response (status ' + response.status + ')'
+                    ));
+                  }
+                  return;
+                }
+                // Create a ReadableStream for the response body
+                const stream = new ReadableStream({
+                  start(controller) {
+                    streamControllers.set(channelId, controller);
+                  },
+                  cancel() {
+                    streamControllers.delete(channelId);
+                  }
+                });
+                
+                // Create and return the Response with the stream. Response()
+                // requires status in [200, 599]; an opaque/no-cors fetch
+                // forwards status 0, which would throw here and escape the
+                // resolver, hanging the artifact's await. Surface it as a
+                // network-error-shaped rejection instead.
+                try {
+                  resolve(new Response(stream, {
+                    status: response.status,
+                    statusText: response.statusText,
+                    headers: response.headers
+                  }));
+                } catch (err) {
+                  streamControllers.delete(channelId);
+                  reject(new TypeError(
+                    'Bridge fetch: unconstructable response (status ' + response.status + ')'
+                  ));
+                }
+              },
+              reject,
+              channelId
+            });
+            
+            realParent.postMessage({
+              type: 'proxyFetch',
+              id,
+              url,
+              init,
+              channelId
+            }, '*');
+          });
+        };
+
+        window.addEventListener('message', async (event) => {
+          // Only the embedding parent may drive the bridge — sibling and
+          // nested frames can also postMessage into this window.
+          if (event.source !== realParent) return;
+          if (event.data.type === 'takeScreenshot') {
+            // Echo the request's nonce so the requester can correlate the
+            // reply to ITS request — a reply without the expected nonce
+            // (e.g. from a stale pre-remount artifact) is ignored upstream.
+            const screenshotNonce = event.data.nonce;
+            const rootElement = document.getElementById('artifacts-component-root-html');
+            if (!rootElement) {
+              realParent.postMessage({
+                type: 'screenshotError',
+                nonce: screenshotNonce,
+                error: new Error('Root element not found'),
+              }, '*');
+              return;
+            }
+            // Catch CDN load failures and toPng errors so the parent always
+            // gets a response instead of hanging forever.
+            try {
+              const htmlToImage = await loadHtmlToImage();
+              // Draws only the top, 630/1200 of the width tall, as the link preview is 1200x630. `height` also shortens html-to-image's copy of the root and
+              // what its % min- and max-height resolve against, which moves centred content; `style` undoes that. Keep in step with app/page.tsx.
+              const previewHeight = Math.ceil((rootElement.offsetWidth * 630) / 1200);
+              const screenshot = await htmlToImage.toPng(rootElement, {
+                ...(rootElement.offsetHeight > previewHeight && {
+                  height: previewHeight,
+                  style: { height: window.getComputedStyle(rootElement).height, minHeight: '0', maxHeight: 'none' },
+                }),
+                imagePlaceholder:
+                  "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAAXNSR0IArs4c6QAAAA1JREFUGFdjePDgwX8ACOQDoNsk0PMAAAAASUVORK5CYII=",
+              });
+              realParent.postMessage({
+                type: 'screenshotData',
+                nonce: screenshotNonce,
+                data: screenshot,
+              }, '*');
+            } catch (err) {
+              realParent.postMessage({
+                type: 'screenshotError',
+                nonce: screenshotNonce,
+                error: err instanceof Error ? err : new Error(String(err)),
+              }, '*');
+            }
+          } else if (event.data.type === 'claudeComplete') {
+            const callback = callbacksMap.get(event.data.id);
+            if (!callback) return;
+            if (event.data.error) {
+              callback.reject(new Error(event.data.error));
+            } else {
+              callback.resolve(event.data.completion);
+            }
+            callbacksMap.delete(event.data.id);
+          } else if (event.data.type === 'proxyFetchResponse') {
+            const callback = callbacksMap.get(event.data.id);
+            if (!callback) return;
+            if (event.data.error) {
+              callback.reject(new Error(event.data.error));
+              callbacksMap.delete(event.data.id);
+            } else {
+              // Initial response with headers, status, etc.
+              callback.resolve({
+                status: event.data.status,
+                statusText: event.data.statusText,
+                headers: event.data.headers
+              });
+              // Don't delete the callback yet if streaming
+              if (!event.data.body) {
+                callbacksMap.delete(event.data.id);
+              }
+            }
+          } else if (event.data.type === 'proxyFetchStream') {
+            // Handle streaming data chunks
+            const controller = streamControllers.get(event.data.channelId);
+            if (controller) {
+              if (event.data.error) {
+                controller.error(new Error(event.data.error));
+                streamControllers.delete(event.data.channelId);
+              } else if (event.data.done) {
+                controller.close();
+                streamControllers.delete(event.data.channelId);
+                // Clean up the callback
+                const callback = Array.from(callbacksMap.entries()).find(
+                  ([_, value]) => value.channelId === event.data.channelId
+                );
+                if (callback) {
+                  callbacksMap.delete(callback[0]);
+                }
+              } else if (event.data.chunk) {
+                controller.enqueue(new Uint8Array(event.data.chunk));
+              }
+            }
+          } else if (event.data.type === 'storageGet') {
+            const callback = callbacksMap.get(event.data.id);
+            if (!callback) return;
+            storageReadsOut -= 1;
+            if (event.data.error) {
+              callback.reject(Object.assign(new Error(event.data.error), { code: event.data.code }));
+            } else {
+              callback.resolve(event.data.result);
+            }
+            callbacksMap.delete(event.data.id);
+          } else if (event.data.type === 'storageSet') {
+            const callback = callbacksMap.get(event.data.id);
+            if (!callback) return;
+            if (event.data.error) {
+              callback.reject(new Error(event.data.error));
+            } else {
+              callback.resolve(event.data.result);
+            }
+            callbacksMap.delete(event.data.id);
+          } else if (event.data.type === 'storageDelete') {
+            const callback = callbacksMap.get(event.data.id);
+            if (!callback) return;
+            if (event.data.error) {
+              callback.reject(new Error(event.data.error));
+            } else {
+              callback.resolve(event.data.result);
+            }
+            callbacksMap.delete(event.data.id);
+          } else if (event.data.type === 'storageList') {
+            const callback = callbacksMap.get(event.data.id);
+            if (!callback) return;
+            storageReadsOut -= 1;
+            if (event.data.error) {
+              callback.reject(new Error(event.data.error));
+            } else {
+              callback.resolve(event.data.result);
+            }
+            callbacksMap.delete(event.data.id);
+          }
+        });
+
+        // An SVG <a> exposes href as an SVGAnimatedString; its baseVal is the attribute
+        // as written, so resolve it against the base URL as the browser does for an HTML <a>.
+        const resolvedHref = (linkEl) => {
+          if (typeof linkEl.href === "string") return linkEl.href;
+          const written = linkEl.href?.baseVal;
+          // A same-document SVG link, such as one that begins an animation, stays with the browser.
+          if (!written || written.trim().startsWith("#")) return "";
+          try {
+            return new RealURL(written, linkEl.baseURI).href;
+          } catch (error) {
+            return written;
+          }
+        };
+
+        // This frame's URL is about:srcdoc, so the browser resolves "#id" against the renderer
+        // page and would load that page in the frame instead of scrolling.
+        const sameDocumentFragment = (linkEl) => {
+          const written = linkEl.getAttribute("href")?.trim();
+          if (!written?.startsWith("#") || document.querySelector("base[href]")) return null;
+          return written.slice(1);
+        };
+
+        // Same as focusFragmentTarget in app/page.tsx; change both together.
+        const focusFragmentTarget = (target, focusVisible) => {
+          if (!document.hasFocus() || target === document.body) return;
+          target.focus({ preventScroll: true, focusVisible });
+          if (document.activeElement === target || target.hasAttribute("tabindex")) return;
+          const takeBack = () => {
+            if (document.activeElement === target) return;
+            target.removeAttribute("tabindex");
+            target.removeEventListener("blur", takeBack);
+          };
+          target.setAttribute("tabindex", "-1");
+          target.addEventListener("blur", takeBack);
+          target.focus({ preventScroll: true, focusVisible });
+          takeBack();
+        };
+
+        // Not location.replace: a navigation also scrolls and moves focus. replaceState fires no hashchange, so the page is told here.
+        const moveAddress = (fragment) => {
+          const oldURL = window.location.href;
+          const newURL = new RealURL("#" + fragment, oldURL).href;
+          if (newURL === oldURL) return;
+          try {
+            realHistory.replaceState(realHistory.state, "", newURL);
+          } catch (error) {
+            // Safari and Firefox throw when it is called too often.
+            return;
+          }
+          setTimeout(() => realDispatchEvent(new RealHashChangeEvent("hashchange", { oldURL, newURL })));
+        };
+
+        const scrollToFragment = (fragment, linkEl) => {
+          let decoded = fragment;
+          try {
+            decoded = realDecodeURIComponent(fragment);
+          } catch (error) {}
+          let target = document.getElementById(fragment) ?? document.getElementById(decoded);
+          for (const named of target ? [] : document.getElementsByName(decoded)) {
+            if (named.localName === "a") {
+              target = named;
+              break;
+            }
+          }
+          if (target) {
+            target.scrollIntoView();
+            focusFragmentTarget(target, linkEl.matches(":focus-visible"));
+          } else if (decoded.toLowerCase() === "top") {
+            window.scrollTo(0, 0);
+          } else {
+            return false;
+          }
+          return true;
+        };
+
+        // Same decoder as dataUrlFile in app/page.tsx; change both together.
+        const hexPair = /^[0-9a-f]{2}$/i;
+        const dataUrlFile = (href) => {
+          const hash = href.indexOf("#");
+          const url = hash === -1 ? href : href.slice(0, hash);
+          const comma = url.indexOf(",");
+          if (comma === -1) return null;
+          const header = url.slice(0, comma);
+          const payload = url.slice(comma + 1);
+          const mimeMatch = header.match(/data:([^;]+)/);
+          const mimeType = mimeMatch ? mimeMatch[1] : "application/octet-stream";
+          const declaredBase64 = header
+            .split(";")
+            .slice(1)
+            .some((param) => param.trim().toLowerCase() === "base64");
+          const type = mimeMatch ? mimeMatch[1].trim().toLowerCase() : "";
+          const binaryType = type !== "" && !type.startsWith("text/");
+          if (declaredBase64 || (binaryType && !payload.includes("%"))) {
+            let binary = null;
+            try {
+              binary = realAtob(
+                payload.replace(/%([0-9a-f]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16))),
+              );
+            } catch (error) {
+              if (declaredBase64) return null;
+            }
+            if (binary !== null) {
+              const bytes = new Uint8Array(binary.length);
+              for (let i = 0; i < binary.length; i++) {
+                bytes[i] = binary.charCodeAt(i);
+              }
+              return { mimeType, data: bytes.buffer };
+            }
+          }
+          const input = new RealTextEncoder().encode(payload);
+          const bytes = new Uint8Array(input.length);
+          let length = 0;
+          for (let i = 0; i < input.length; i++) {
+            if (input[i] === 0x25 && i + 2 < input.length) {
+              const pair = String.fromCharCode(input[i + 1], input[i + 2]);
+              if (hexPair.test(pair)) {
+                bytes[length++] = parseInt(pair, 16);
+                i += 2;
+                continue;
+              }
+            }
+            bytes[length++] = input[i];
+          }
+          return { mimeType, data: bytes.slice(0, length).buffer };
+        };
+
+        const onLinkClick = (event) => {
+          // Not instanceof Element: an artifact's own top-level class Element shadows the global.
+          if (typeof event.target?.closest !== "function") return;
+    
+          const linkEl = event.target.closest("a, area[href]");
+          const href = linkEl && resolvedHref(linkEl);
+          if (!href) return;
+
+          const fragment = sameDocumentFragment(linkEl);
+          if (fragment !== null) {
+            const handledByArtifact = event.defaultPrevented;
+            event.preventDefault();
+            if (handledByArtifact || fragment === "") return;
+            // Not for a script's click while the person is in the chat: the page may take the keyboard when its address changes.
+            if (false && (event.isTrusted || document.hasFocus())) moveAddress(fragment);
+            if (scrollToFragment(fragment, linkEl)) return;
+            // A fragment that names nothing in the artifact may name something in the host,
+            // such as a project thread. The artifact's own listeners still see the click.
+            realParent.postMessage({ type: 'openExternal', href }, '*');
+            return;
+          }
+          const filename = linkEl.getAttribute("download") ?? "";
+    
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          followLink(href, filename);
+        };
+
+        const followLink = (href, filename) => {
+          if (/^blob(-request)?:/.test(href)) {
+            const blob = blobsByUrl.get(href);
+            if (!blob) return;
+            void blob.arrayBuffer().then((data) => {
+              realParent.postMessage({
+                type: "downloadFile",
+                filename,
+                data,
+                mimeType: blob.type || "application/octet-stream",
+              }, downloadTarget);
+            });
+          } else if (href.startsWith("data:")) {
+            const file = dataUrlFile(href);
+            if (!file) return;
+            realParent.postMessage({
+              type: "downloadFile",
+              filename,
+              data: file.data,
+              mimeType: file.mimeType,
+            }, downloadTarget);
+          } else {
+            let linkUrl;
+            try {
+              linkUrl = new URL(href);
+            } catch (error) {
+              return;
+            }
+    
+            if (linkUrl.hostname === window.location.hostname) return;
+      
+            realParent.postMessage({
+              type: 'openExternal',
+              href,
+            }, '*');
+          }
+        };
+        window.addEventListener('click', onLinkClick);
+
+        // HACK: a click on an <a download> or blob: link that is not in the document, or a dispatched click that does not bubble, never reaches the window
+        // listener, so the link gets a listener of its own while its click() or dispatchEvent() runs, after the artifact's. Change with app/page.tsx.
+        const RealAnchor = window.HTMLAnchorElement;
+        const RealMouseEvent = window.MouseEvent;
+        const anchorProto = RealAnchor?.prototype;
+        const superProto = anchorProto && Object.getPrototypeOf(anchorProto);
+        if (typeof RealAnchor === 'function' && typeof RealMouseEvent === 'function' && typeof superProto?.click === 'function' && typeof superProto?.dispatchEvent === 'function') {
+          const onMissedClick = (event) => {
+            if (!event.defaultPrevented) onLinkClick(event);
+          };
+          // A click that the artifact stops on its way up, or one in a shadow root, is missed too, and the browser drops that download without a word.
+          // An input, label or summary inside the link takes the click. The wait lets the artifact cancel it first.
+          window.addEventListener('click', (event) => {
+            const pressed = event.composedPath().find((el) => ['a', 'input', 'label', 'summary'].includes(el.localName));
+            if (pressed instanceof RealAnchor && !pressed.isContentEditable && event instanceof RealMouseEvent && event.cancelable) setTimeout(() => {
+              if (!event.defaultPrevented && pressed.matches('[download][href^="blob:"]')) followLink(pressed.href, pressed.download);
+            });
+          }, true);
+          // Links whose click() or dispatchEvent() is running, so a call made during it leaves the outer call's listener in place.
+          const listening = new WeakSet();
+          const callHearingMissed = (anchor, bubbles, call) => {
+            if (!(anchor instanceof RealAnchor) || !anchor.matches('[download], [href^="blob:"]') || (anchor.isConnected && bubbles) || listening.has(anchor)) {
+              return call();
+            }
+            listening.add(anchor);
+            anchor.addEventListener('click', onMissedClick);
+            try {
+              return call();
+            } finally {
+              listening.delete(anchor);
+              anchor.removeEventListener('click', onMissedClick);
+            }
+          };
+          anchorProto.click = function () {
+            return callHearingMissed(this, true, () => superProto.click.call(this));
+          };
+          anchorProto.dispatchEvent = function (event) {
+            const call = () => superProto.dispatchEvent.call(this, event);
+            return event instanceof RealMouseEvent && event.type === 'click' ? callHearingMissed(this, event.bubbles, call) : call();
+          };
+        }
+
+        const originalOpen = window.open;
+        window.open = function (url) {
+          realParent.postMessage({
+            type: "openExternal",
+            href: url,
+          }, "*");
+        };
+
+        window.addEventListener('error', (event) => {
+          realParent.postMessage({ type: 'console', message: 'Uncaught Error: ' + event.message }, '*');
+        });
+        const { failedLoadText, forwardConsole } = (() => {
+          function failedLoadText(r){try{const t=r;if(t.isTrusted!==!0||t.type!=="error")return;const e=t.target,i=e.complete===!1||e.naturalWidth>0||e.error===null;if(e.nodeType!==1||i)return;const n=e.currentSrc!==e.src&&e.currentSrc||e.getAttribute("src")||e.getAttribute("href");return n?`Couldn\u2019t load ${n.length>200?n.slice(0,100)+"\u2026"+n.slice(-100):n}`:void 0}catch{return}}function forwardConsole(r,t){const e=String,i=o=>{try{return failedLoadText(o)??e(o??"")}catch{return"[object Object]"}},n=[["log",""],["error","Error: "],["warn","Warning: "]];for(const[o,s]of n){const u=r[o];r[o]=(...c)=>{u.apply(r,c),t(s+c.map(i).join(" "))}}}
+          return { failedLoadText, forwardConsole };
+        })();
+        // Only for a page that still shows nothing a second later: one that draws usually works on after a refused sound or a failed side call.
+        // A frame hidden behind the code view has no height, so a full-window canvas there would read as empty.
+        window.addEventListener('unhandledrejection', (event) => {
+          // Read now: within the second, the page can point the same element at another file.
+          const failedLoad = failedLoadText(event.reason);
+          setTimeout(() => {
+            if (event.defaultPrevented || document.readyState === 'loading' || !window.innerHeight) return;
+            for (const el of document.querySelectorAll('body *')) {
+              if (el.getBoundingClientRect().height > 0) return;
+            }
+            if (document.body?.innerText.trim()) return;
+            realParent.postMessage({ type: 'console', message: 'Uncaught Error: ' + (event.reason?.message || failedLoad || event.reason) }, '*');
+          }, 1000);
+        });
+
+        try {
+          (() => {
+            const u=URL;function guardAgainstLeaving(t,d,g){const{navigation:n}=t;if(t===t.top||!(n instanceof t.EventTarget&&"currentEntry"in n))return()=>{};const{document:o,navigator:s}=t,i="userAgentData"in s,v=i?/^about:/:/^(?!https?:|data:|blob:)/,c=a=>{const{canIntercept:f,destination:l,downloadRequest:h}=a;if(a.defaultPrevented||!a.cancelable||f||h!==null||v.test(l.url)||(a.preventDefault(),!o.hasFocus()||!i&&o.activeElement?.matches(":read-write")))return;const e=new u(l.url),r=new u(o.baseURI);e.protocol==="blob:"||e.origin!==r.origin?s.userActivation?.isActive!==!1&&d(e.href):i&&e.hash&&e.pathname+e.search===r.pathname+r.search&&g?.(e.hash.slice(1))};return n.addEventListener("navigate",c),()=>n.removeEventListener("navigate",c)}
+            guardAgainstLeaving(window, (href) => followLink(href, ""), (fragment) => {
+              if (false) moveAddress(fragment);
+              scrollToFragment(fragment, document.activeElement ?? document.documentElement);
+            });
+          })();
+        } catch (e) {}
+
+        // Before sendSubmitEvents, which wraps addEventListener.
+        try {
+          (() => {
+            function hearStoppedLinkClicks(o,l){const i=Reflect.get(o.EventTarget.prototype,"addEventListener"),r=o.setTimeout.bind(o);o.addEventListener("click",t=>{const s=t.target.closest?.("a, area[href], input, label, select, summary, textarea");if(!s?.matches("a, area")||!(t.isTrusted||s.hasAttribute("download")))return;const a=t.composedPath(),n=a.slice(a.indexOf(s),-1),c=e=>{e===t&&t.cancelBubble&&!t.defaultPrevented&&l(t,s)};for(const e of n)i.call(e,"click",c);r(()=>{for(const e of n)e.removeEventListener("click",c)})},!0)}
+            hearStoppedLinkClicks(window, (event, linkEl) => {
+              // Only websites and files. A javascript:, #id or relative link is often a button that the page answers itself.
+              const href = resolvedHref(linkEl);
+              const elsewhere = /^(https?|blob-request|data):/.test(href) && !href.startsWith(new RealURL(linkEl.baseURI).origin + "/");
+              if (elsewhere && !linkEl.isContentEditable) onLinkClick(event);
+            });
+          })();
+        } catch (e) {}
+
+        try {
+          if (false) (() => {
+            const z=/^(text|search|url|tel|email|password|number|date|month|week|time|datetime-local)$/;function sendSubmitEvents(o,x){const{document:d,SubmitEvent:K}=o,{apply:C,get:m,getPrototypeOf:D}=Reflect,{stringify:I}=JSON,{max:R}=Math,q=String,s=o.HTMLFormElement.prototype,V=o.Document.prototype,p=m(s,"requestSubmit");let M=!p;const u=d.createElement("form");if(u.addEventListener("submit",t=>{M=!0,t.preventDefault(),t.stopPropagation()}),d.documentElement.append(u),u.requestSubmit?.(),u.remove(),M)return()=>{};const k=o.setTimeout.bind(o),_=o.clearTimeout.bind(o),c=(t,e)=>m(s,e,t),E=new WeakSet,H=t=>/^(submit|image)$/.test(t.type),f=(t,e)=>{if(E.has(t)||!c(t,"isConnected"))return;const n=V.hasFocus.call(d)?"reportValidity":"checkValidity";E.add(t);const r=(c(t,"noValidate")||e?.formNoValidate||s[n].call(t))&&s.dispatchEvent.call(t,new K("submit",{bubbles:!0,cancelable:!0,submitter:e}));E.delete(t),r&&(e?.formMethod||c(t,"method"))==="dialog"&&s.closest.call(t,"dialog")?.close(e?.getAttribute("value")??void 0)},T=t=>t.composedPath().find(e=>e.tagName==="BUTTON"||e.tagName==="INPUT");let b=0,S=0;const O=t=>{b+=t.filter(({target:e,attributeName:n,oldValue:r})=>!n||s.getAttribute.call(e,n)!==r).length},g=new o.MutationObserver(O),h=t=>{O(g.takeRecords());const e=[...c(t,"elements")];return I([b,e.map(n=>[n.checked,q(n.value)])])},N=(t,e)=>{for(const n of[d,t.getRootNode()])g.observe(n,{subtree:!0,childList:!0,attributeOldValue:!0,characterData:!0});return _(S),S=k(()=>g.disconnect(),1e3),h(e)},v=()=>{b++};let L;const F=t=>{const e=T(t);L=t.type==="keydown"&&t.key==="Enter"&&e?.form?N(e,e.form):void 0},P=new WeakMap,W=t=>{const e=T(t);if(e?.form){const n=N(e,e.form);P.set(e,t.isTrusted&&!t.detail&&L||n)}},A=new WeakSet,y=o.EventTarget.prototype,U=Object.freeze({__proto__:null,apply(t,e,n){C(t,e,n),e&&n[0]==="click"&&A.add(e)}}),B=m(y,"addEventListener");y.addEventListener=new Proxy(B,U);const j=t=>{const e=x?.(t);return!!(e?e.onClick:t.onclick)},$=(t,e)=>{const n=t.composedPath(),r=R(n.indexOf(e.form),n.indexOf(e)+1),i=e.hasAttribute("type");return n.slice(0,r).some(l=>j(l)||!i&&A.has(l))},w=Object.entries({click:W,copy:v,DOMActivate:t=>{const e=T(t);t.isTrusted&&e?.form&&H(e)&&!e.matches(":disabled")&&!$(t,e)&&h(e.form)===P.get(e)&&f(e.form,e)},keydown:F,keypress:t=>{const e=t.composedPath()[0],{form:n}=e,r=a=>a.tagName==="INPUT"&&z.test(a.type);if(!t.isTrusted||t.key!=="Enter"||!n||!r(e))return;const i=e.getRootNode(),l=[...c(n,"elements"),...D(i).querySelectorAll.call(i,"input[type=image]")].filter(a=>a.form===n);if(l.filter(r).length===1&&!l.some(H)){const a=L;k(()=>{!t.defaultPrevented&&h(n)===a&&f(n,null)})}},keyup:F,focusin:v,submit:v});for(const[t,e]of w)o.addEventListener(t,e,!0);return s.requestSubmit=function(t){p.call(this,t),f(this,t??null)},()=>{for(const[t,e]of w)o.removeEventListener(t,e,!0);s.requestSubmit=p,y.addEventListener=B}}
+            sendSubmitEvents(window);
+          })();
+        } catch (e) {}
+
+        try {
+          (() => {
+            const m=1e3,b=Reflect.apply;function lacksWebgl(e,l=Object.getOwnPropertyDescriptor(e.HTMLCanvasElement.prototype,"getContext")?.value){if(typeof e.WebGLRenderingContext!="function")return!0;if(typeof l!="function")return!1;const u=e.document.createElement("canvas"),o=b(l,u,["webgl"])??b(l,u,["experimental-webgl"]);return o instanceof e.WebGLRenderingContext&&o.getExtension("WEBGL_lose_context")?.loseContext(),o===null}function watchWebgl(e,l){const u=e.setTimeout.bind(e),o=e.HTMLCanvasElement.prototype,i=Object.getOwnPropertyDescriptor(o,"getContext"),f=i?.value;if(!i||typeof f!="function")return()=>{};let s=!1,d=!1,p=!1,c=null;const g=new WeakSet,h=new WeakSet,C=t=>{const{width:n,height:r}=t.getBoundingClientRect();return t.isConnected&&t.ownerDocument===e.document&&n>0&&r>0},a=()=>{d||(d=p)},L=(t,n,r)=>{if(n!=="webgl"&&n!=="webgl2"&&n!=="experimental-webgl"){r&&h.add(t);return}if(r){c=!0;return}s||g.has(t)||(c??(c=!lacksWebgl(e,f)),!c&&(g.add(t),e.addEventListener("error",a),e.addEventListener("unhandledrejection",a),p=!0,u(()=>{p=!1},0),u(()=>{!s&&!h.has(t)&&(d||C(t))&&(s=!0,l())},1e3)))};return Object.defineProperty(o,"getContext",{...i,value:function(...n){const r=b(f,this,n);try{L(this,n[0],r!==null)}catch{}return r}}),()=>{s=!0,e.removeEventListener("error",a),e.removeEventListener("unhandledrejection",a),Object.defineProperty(o,"getContext",i)}}
+            watchWebgl(window, () => realParent.postMessage({ type: 'webglUnavailable' }, '*'));
+          })();
+        } catch (e) {}
+
+        try {
+          (() => {
+            const H=Reflect.apply,x=/^(pointer|mouse)(down|up)$|^touch(start|end)$|^click$/,R=500;function gateFocus(t,M){const o=t.document,a=o.hasFocus.bind(o),m=t.setTimeout.bind(t),g=t.queueMicrotask.bind(t),y=t.performance.now.bind(t.performance),L=t.Element;let l=null,i={},E=null,f=!1,d=!1,p=0;const r=(e,n)=>{const s=e,b=s[n];return s[n]=function(...v){const k=t.event;if(a()||y()<p||k?.isTrusted&&x.test(k.type)){H(b,this,v);return}E=o.activeElement,this instanceof L?(this===l||!f)&&(i={...this===l&&i,[n]:v},l=this,f=!0,g(()=>f=!1)):l??(l=o.body),d||(d=!0,M())},()=>{s[n]=b}},S=[r(t,"focus"),r(t.HTMLElement.prototype,"focus"),r(t.SVGElement.prototype,"focus"),r(t.HTMLInputElement.prototype,"select"),r(t.HTMLTextAreaElement.prototype,"select")];let u=null;const T=()=>{const e=u;if(u=null,!a())return;const n=l,s=i;l=null,i={},(o.activeElement===o.body||e===null&&o.activeElement===E)&&o.getSelection()?.isCollapsed!==!1&&(e===null||e==="mouse")&&(n?.localName==="iframe"&&n.blur(),n?.focus({...s.focus?.[0],...e!==null&&{preventScroll:!0}}),s.select&&n?.select())},h=new AbortController,c=(e,n,s=!1)=>t.addEventListener(e,n,{capture:s,signal:h.signal});c("pointerdown",e=>u=e.pointerType,!0),c("pointercancel",()=>u=null,!0),c("blur",()=>{u=null,p=0});for(const e of["pointerdown","contextmenu"])c(e,n=>{n.isTrusted&&(n.button>0||e==="contextmenu")&&(p=y()+R)},!0);return c("click",e=>{e.isTrusted&&u!==null&&!a()&&t.focus(),m(T,0)},!0),c("focus",()=>{d=!1,m(()=>u??T(),0)},!0),()=>{h.abort(),l=null,S.forEach(e=>e())}}
+            gateFocus(window, () => realParent.postMessage({ type: 'focusRefused' }, '*'));
+          })();
+        } catch (e) {}
+
+        // Last, so that if this throws, everything above is already set up.
+        forwardConsole(window.console, (line) => realParent.postMessage({ type: 'console', message: line }, '*'));
+      })();
+    </script>
+  <style id="claude-scrollbar">@layer claude-scrollbar{*{scrollbar-width:thin}html{scrollbar-color:rgb(128 128 128 / 50%) transparent}}</style><script>
+(function(){"use strict";if(window.__coworkHtmlReviewGuest)return;window.__coworkHtmlReviewGuest=2;var READY_TYPE="__cowork_html_review_ready__";var SEL_CLASS="__cwhr-sel";var CONTEXT_LEN=32;var EXACT_CAP=1000;var port=null;var mode=false;var chordLive=false;var altLive=false;var altText=false;var aiming=false;var altPress=false;var tookWords=false;var pointerEl=null;var overField=false;var pins=[];var quotes=[];var quoteRanges=Object.create(null);var hoverEl=null;var selected=null;var hasTextSel=false;var rafPending=false;var _MessageChannel=window.MessageChannel;var _topPost=window.top.postMessage.bind(window.top);var _frame=window.frameElement;function scaled(px){return _frame&&_frame.offsetWidth?px*_frame.getBoundingClientRect().width/ _frame.offsetWidth:px;}function scaledBox(r){var k=scaled(1);return{x:r.left*k,y:r.top*k,w:r.width*k,h:r.height*k};}function visibleText(el){var t=typeof el.innerText==="string"?el.innerText:(el.textContent||"");return t.replace(/\s+/g," ").trim();}var BUBBLE_CURSOR= "url(\"data:image/svg+xml,%3Csvg%20xmlns%3D'http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg'%20width%3D'24'%20height%3D'24'%20viewBox%3D'0%200%2024%2024'%3E%3Cpath%20d%3D'M12%20.5h0A11.5%2011.5%200%200%201%2023.5%2012v0A11.5%2011.5%200%200%201%2012%2023.5H2.5a2%202%200%200%201-2-2V12A11.5%2011.5%200%200%201%2012%20.5Z'%20fill%3D'%23fff'%20stroke%3D'rgba(0%2C0%2C0%2C0.22)'%20stroke-width%3D'1'%2F%3E%3C%2Fsvg%3E\") 1 23, url(\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAYAAADgdz34AAACjklEQVR4AbRWS2gaURR9TGpiFTUEWpKQkA+EruqizWcRSBRT/G8KKpXiyo0ra1fVNiDFLmypFUo3iht/iO4Uay1FGwtFECl1p6KWLly4CGqrSMTY+wRFQ7WhGYd7Zu697845b+7M8B6BJh+UxcXFG3a7XeTxeHQAC+C12+1+ZLPZhHgMbp8FjLWxAkaj8U48Hg8lEomfIpEoLBaLLTKZTAd4LJFI3kD8HsZ+xGKxoMFgYI9T+JvAtUAg8FylUn3hcDj8ra0t6vLyMmKxWIhCofSAfZyDMRqXy+Wr1eqvPp/vKYjMAEZsRMDpdN6MRCKf+Xz+8cbGBm2kckIAtXShUGgKh8Mnfr9/Ybh0IKDT6a4vLS19EggE+wwGY7jmUj6TyUTQyv35+fmP0MbBexkISKVS+97e3u1LsU0oAo67Go3G1i/pCZjN5t3Nzc0H/zPzPlH/ip8EWvbQYrHs4hwWmN3e3n62traGfZy7MtbX12fYbPYTIKIQOzs7C6urq/cgINVWVlaO4EtjEXq9nken06mksgMZtJthtVp5xNzcHBsEIEWu0Wg0RKVS2USz2WTigFx6hPCkMTfRarXgB6WQzd/j63Q6bdK+nB7j0KnRaCCCIMpTE4D2oEql8m1qAvV6/VSr1U5PIJvN+qFjv6fyBIVC4ZfD4XgJAmekC9RqNZROp1+FQqESCCDSBWCVO1EoFC8wOQZpAnjm0Wj0O/xX94H4HNAzotvtNnreFU6lUgllMplAMpnclcvlp8NURC6Xi8BLGc5N9NvtNqpWq6hcLqN8Pn8OLUkAMe/g4EAOG4WzizcTJpPpA6zFIpfL9Ra2I45/IRgM2lKp1LtisXjs9XpvHR4eHimVythF4n78BwAA//8r8OPFAAAABklEQVQDAPCY8Oae0TJxAAAAAElFTkSuQmCC\") 1 23, default";function injectStyle(){var style=document.createElement("style");var ANY=":not(#__cwhr_)";var MODE="html[data-cwhr-mode]";var COMPOSING=MODE+"[data-cwhr-composing]";var AIM="html[data-cwhr-aim]";style.textContent="."+SEL_CLASS+"{outline:1px solid hsl(40 70% 40%) !important;outline-offset:0;}"+MODE+ANY+","+MODE+" "+ANY+"{cursor:"+BUBBLE_CURSOR+" !important;}"+COMPOSING+ANY+","+COMPOSING+" "+ANY+"{cursor:default !important;}"+AIM+ANY+","+AIM+" "+ANY+"{cursor:"+BUBBLE_CURSOR+" !important;}";(document.head||document.documentElement).appendChild(style);}function isUnique(sel){try{return document.querySelectorAll(sel).length===1;}catch(e){return false;}}function hasInvisibles(s){for(var i=0;i<s.length;i++){var c=s.codePointAt(i);if(c>0xffff)i++;if(c<=0x1f||c===0x061c||c===0x070f||c===0xad||(c>=0x7f&&c<=0x9f)||c===0x115f||c===0x1160||c===0x180e||(c>=0x200b&&c<=0x200f)||(c>=0x202a&&c<=0x202e)||(c>=0x2060&&c<=0x2064)||(c>=0x2066&&c<=0x2069)||c===0x3164||c===0xfeff||(c>=0xfff9&&c<=0xfffb)||c===0xffa0||(c>=0xe0000&&c<=0xe007f)){return true;}}return false;}function escapeAttr(v){return String(v).replace(/\\/g,"\\\\").replace(/"/g,'\\"');}function selectorFor(el){if(el.id&&!hasInvisibles(el.id)&&isUnique("#"+CSS.escape(el.id))){return"#"+CSS.escape(el.id);}for(var i=0;i<el.attributes.length;i++){var attr=el.attributes[i];if(attr.name.indexOf("data-")===0&&attr.value&&!hasInvisibles(attr.value)){var dataSel="["+attr.name+'="'+escapeAttr(attr.value)+'"]';if(isUnique(dataSel))return dataSel;}}var parts=[];var cur=el;while(cur&&cur!==document.body&&cur.nodeType===1&&parts.length<10){var sel=cur.tagName.toLowerCase();var parent=cur.parentElement;if(parent){var sameTag=[];for(var c=0;c<parent.children.length;c++){if(parent.children[c].tagName===cur.tagName)sameTag.push(parent.children[c]);}if(sameTag.length>1){sel+=":nth-of-type("+(sameTag.indexOf(cur)+1)+")";}}parts.unshift(sel);if(parent&&parent.id&&!hasInvisibles(parent.id)&&isUnique("#"+CSS.escape(parent.id))){parts.unshift("#"+CSS.escape(parent.id));return parts.join(" > ");}cur=parent;}if(cur===document.body){parts.unshift("body");return parts.join(" > ");}return":not(*)";}function descriptorFor(el){var tag="<"+el.tagName.toLowerCase()+">";var idPart=el.id?" #"+el.id:"";var text=visibleText(el).slice(0,60);var textPart=text?' "'+text+'"':"";var section=el.parentElement;while(section&&(!section.id||section.id.indexOf("artifacts-component-root")===0)){section=section.parentElement;}var sectionPart=section&&section.id?" in #"+section.id:"";return(tag+idPart+textPart+sectionPart).slice(0,400);}function textOffset(node,offset){var body=document.body;if(!body)return-1;try{var pre=document.createRange();pre.selectNodeContents(body);pre.setEnd(node,offset);return pre.toString().length;}catch(e){return-1;}}function rangeForOffsets(start,end){var body=document.body;if(!body)return null;var walker=document.createTreeWalker(body,NodeFilter.SHOW_TEXT);var acc=0;var range=document.createRange();var haveStart=false;var t;while((t=walker.nextNode())){var next=acc+t.length;if(!haveStart&&start<next){range.setStart(t,start-acc);haveStart=true;}if(haveStart&&end<=next){range.setEnd(t,end-acc);return range;}acc=next;}return null;}function locateQuote(text,q){var ex=q.exact;if(!ex)return null;var hint=q.startOffset>=0?q.startOffset:0;if(text.slice(hint,hint+ex.length)===ex){return{start:hint,end:hint+ex.length};}var best=-1;var bestScore=-1;var bestDist=Infinity;var scanned=0;for(var idx=text.indexOf(ex);idx!==-1&&++scanned<=1000;idx=text.indexOf(ex,idx+1)){var before=text.slice(Math.max(0,idx-CONTEXT_LEN),idx);var after=text.slice(idx+ex.length,idx+ex.length+CONTEXT_LEN);var sc=0;for(var i=1;i<=q.prefix.length&&i<=before.length;i++){if(q.prefix[q.prefix.length-i]!==before[before.length-i])break;sc++;}for(var j=0;j<q.suffix.length&&j<after.length;j++){if(q.suffix[j]!==after[j])break;sc++;}var dist=Math.abs(idx-hint);if(sc>bestScore||(sc===bestScore&&dist<bestDist)){best=idx;bestScore=sc;bestDist=dist;}}return best===-1?null:{start:best,end:best+ex.length};}function collectLineRects(range,cap){var out=[];var rects=range.getClientRects();for(var i=0;i<rects.length&&out.length<cap;i++){var r=rects[i];if(r.width>0&&r.height>0){out.push(scaledBox(r));}}return out;}function reportTextSel(full,alt){if(!port)return;var sel=window.getSelection();var r=sel&&!sel.isCollapsed&&sel.rangeCount>0?sel.getRangeAt(0):null;if(!r||!document.body||!document.body.contains(r.commonAncestorContainer)){if(hasTextSel){hasTextSel=false;port.postMessage({type:"textClear"});}return;}hasTextSel=true;var br=r.getBoundingClientRect();var msg={type:"textCapture",rect:scaledBox(br),lineRects:collectLineRects(r,80),};if(full){var live=document.body.textContent||"";var so=textOffset(r.startContainer,r.startOffset);var eo=textOffset(r.endContainer,r.endOffset);if(so<0||eo<0||eo<=so){hasTextSel=false;port.postMessage({type:"textClear"});return;}var capped=Math.min(eo,so+EXACT_CAP);if(capped<eo){var hc=live.charCodeAt(capped-1);if(hc>=0xd800&&hc<=0xdbff)capped--;}if(capped<=so){port.postMessage(msg);return;}var pStart=Math.max(0,so-CONTEXT_LEN);var pc=live.charCodeAt(pStart);if(pc>=0xdc00&&pc<=0xdfff)pStart++;var sEnd=Math.min(live.length,capped+CONTEXT_LEN);if(sEnd<live.length){var sc=live.charCodeAt(sEnd-1);if(sc>=0xd800&&sc<=0xdbff)sEnd--;}msg.exact=live.slice(so,capped);msg.prefix=live.slice(pStart,so);msg.suffix=live.slice(capped,sEnd);msg.startOffset=so;msg.endOffset=capped;msg.alt=alt===true;}port.postMessage(msg);}function clearSelection(){if(selected){selected.classList.remove(SEL_CLASS);selected=null;}}var cursorPending=false;var cursorX=-1;var cursorY=-1;function flushCursor(){cursorPending=false;if(!port)return;var hover=null;if(hoverEl&&hoverEl.nodeType===1&&hoverEl!==document.body&&hoverEl!==document.documentElement){var r=hoverEl.getBoundingClientRect();if(r.width>0||r.height>0){hover=scaledBox(r);}}port.postMessage({type:"cursor",x:scaled(cursorX),y:scaled(cursorY),hover:hover});}function scheduleCursor(){if(!cursorPending){cursorPending=true;requestAnimationFrame(flushCursor);}}function isField(t){return!!t&&(t.isContentEditable===true||t.tagName==="INPUT"||t.tagName==="TEXTAREA"||t.tagName==="SELECT");}function aims(ev){return altLive&&!mode&&!overField&&ev.altKey&&!ev.ctrlKey&&!ev.metaKey&&!ev.shiftKey&&!document.pointerLockElement&&!document.fullscreenElement;}function setAiming(on){if(on===aiming)return;aiming=on;document.documentElement.toggleAttribute("data-cwhr-aim",on);if(!on&&!mode)hideHover();}function deepTarget(ev){return ev.composedPath?ev.composedPath()[0]:ev.target;}function onAltKey(ev){if(altPress)return;setAiming(!!pointerEl&&aims(ev));if(aiming){hoverEl=pointerEl;cursorX=cursorY=0;scheduleCursor();}}function onMouseDown(ev){overField=isField(deepTarget(ev));altPress=ev.button===0&&aims(ev);if(!altPress)return;window.focus();var s=window.getSelection();if(s&&!s.containsNode(ev.target,true))s.removeAllRanges();}function onMouseMove(ev){pointerEl=ev.target;if(!(ev.buttons&1)){altPress=false;overField=isField(deepTarget(ev));setAiming(aims(ev));}if(!(mode||aiming)||!port)return;var de=document.documentElement;if(ev.clientX>=de.clientWidth||ev.clientY>=de.clientHeight){cursorX=-1;cursorY=-1;hoverEl=null;scheduleCursor();return;}cursorX=ev.clientX;cursorY=ev.clientY;hoverEl=ev.target;scheduleCursor();}function hideHover(){cursorX=-1;cursorY=-1;hoverEl=null;scheduleCursor();}function onMouseLeave(){pointerEl=null;setAiming(false);if(mode&&port)hideHover();}function onClick(ev){if(!port)return;var alt=altPress&&!mode&&ev.detail>0;altPress=false;if(!mode&&!alt){var s=window.getSelection();if(!s||s.isCollapsed)port.postMessage({type:"clickAway"});return;}ev.preventDefault();ev.stopImmediatePropagation();if(alt&&tookWords)return;var el=ev.target;if(!el||el.nodeType!==1||el===document.documentElement)return;if(el===document.body&&el.firstElementChild){}clearSelection();selected=el;el.classList.add(SEL_CLASS);var rect=el.getBoundingClientRect();var pinX=rect.width>0?(ev.clientX-rect.left)/ rect.width:0.5;var pinY=rect.height>0?(ev.clientY-rect.top)/ rect.height:0.5;port.postMessage({type:"capture",selector:selectorFor(el).slice(0,1000),textHint:visibleText(el).slice(0,300),descriptor:descriptorFor(el),pinX:Math.min(1,Math.max(0,pinX)),pinY:Math.min(1,Math.max(0,pinY)),clientX:scaled(ev.clientX),clientY:scaled(ev.clientY),rectLeft:scaled(rect.left),rectTop:scaled(rect.top),alt:alt,});}var keyEl=null;var keyAt=-1;function collectBlocks(el,out){for(var c=el.firstElementChild;c&&out.length<2000;c=c.nextElementSibling){var drawn=c.getClientRects().length>0;var own=/^(tr|img|svg|canvas|video|iframe|input|select|textarea|button|pre)$/i.test(c.tagName);for(var n=c.firstChild;n&&!own;n=n.nextSibling)own=n.nodeType===3&&/\S/.test(n.data);if(drawn&&own)out.push(c);var inner=!own||c.querySelector("p,h1,h2,h3,h4,h5,h6,li")?c:null;if(inner&&(drawn||getComputedStyle(c).display==="contents"))collectBlocks(inner,out);}return out;}function step(by){if(!mode||by===null)return onMouseLeave();var blocks=collectBlocks(document.body,[]);var i=blocks.indexOf(keyEl);if(i<0&&keyEl)i=keyAt;if(i<0)i=blocks.findIndex(function(b){return b.getBoundingClientRect().top>=0;});else i+=by;i=Math.max(0,Math.min(blocks.length-1,i));keyEl=hoverEl=blocks[i]||null;keyAt=i;if(!keyEl)return;keyEl.scrollIntoView({block:"nearest",inline:"nearest",behavior:"instant"});cursorX=cursorY=0;scheduleCursor();var tag=keyEl.tagName.toLowerCase();var label=keyEl.getAttribute("aria-label");var drawn=tag==="svg"||tag==="canvas"||keyEl.getAttribute("role")==="img";var text=(drawn&&label)||visibleText(keyEl)||keyEl.getAttribute("alt")||label||"";port.postMessage({type:"block",text:text.slice(0,300),tag:tag,index:i,count:blocks.length});}function pick(){if(!mode||!keyEl||!keyEl.isConnected)return;var r=keyEl.getBoundingClientRect();var nothing=function(){};onClick({target:keyEl,clientX:Math.max(0,r.left)+Math.min(12,r.width/ 2),clientY:Math.max(0,r.top)+Math.min(12,r.height/ 2),preventDefault:nothing,stopImmediatePropagation:nothing,});}function reportRects(){rafPending=false;if(!port)return;if(selected){var sr=scaledBox(selected.getBoundingClientRect());port.postMessage({type:"selRect",left:sr.x,top:sr.y,w:sr.w,h:sr.h,found:(sr.w>0||sr.h>0)&&document.documentElement.contains(selected),});}var rects=[];for(var i=0;i<pins.length;i++){var p=pins[i];var el=null;try{el=document.querySelector(p.selector);}catch(e){el=null;}if(!el){rects.push({id:p.id,x:0,y:0,found:false});continue;}var r=el.getBoundingClientRect();if(r.width===0&&r.height===0){rects.push({id:p.id,x:0,y:0,found:false});continue;}rects.push({id:p.id,x:scaled(r.left+p.pinX*r.width),y:scaled(r.top+p.pinY*r.height),found:true,});}var quoteRects=[];if(quotes.length>0){var live=null;for(var qi=0;qi<quotes.length;qi++){var q=quotes[qi];var qr=quoteRanges[q.id];if(qr===undefined){if(live===null){live=(document.body&&document.body.textContent)||"";}var loc=locateQuote(live,q);qr=(loc&&rangeForOffsets(loc.start,loc.end))||null;quoteRanges[q.id]=qr;}var qlr=qr?collectLineRects(qr,80):[];quoteRects.push(qlr.length>0?{id:q.id,found:true,lineRects:qlr}:{id:q.id,found:false,lineRects:[]});}}if(revealId!==null&&!revealed&&reveal())return reportRects();sentScrollY=window.scrollY||0;port.postMessage({type:"rects",rects:rects,quoteRects:quoteRects,scrollY:sentScrollY,reveal:revealId,});}var revealId=null;var revealed=false;function endReveal(){revealId=null;}function revealAgain(){revealed=false;scheduleRects();}function reveal(){var pin=pins.find(function(p){return p.id===revealId;});var range=quoteRanges[revealId];var el=null;try{el=pin?document.querySelector(pin.selector):range&&range.startContainer.parentElement;}catch(e){return;}if(!el||(pin?el:range).getBoundingClientRect().height===0)return;revealed=true;function spot(){var r=(pin?el:range).getBoundingClientRect();return{x:r.left+(pin?pin.pinX*r.width:1),y:r.top+(pin?pin.pinY*r.height:1),};}var at=spot();if(el.contains(document.elementFromPoint(at.x,at.y)))return;function centre(scroller,style,r){var p=spot();var locked=/hidden|clip/;var movesX=!locked.test(style.overflowX)&&(p.x<r.left||p.x>r.right);scroller.scrollBy({left:movesX?p.x-(r.left+r.right)/ 2:0,top:locked.test(style.overflowY)?0:p.y-(r.top+r.bottom)/ 2,behavior:"instant",});}var root=document.documentElement;for(var box=el;box!==root;box=box.parentElement){var own=getComputedStyle(box);if(box!==el||!pin)centre(box,own,box.getBoundingClientRect());if(own.position==="fixed")return true;}var page=getComputedStyle(root).overflow==="visible"?document.body:root;centre(window,getComputedStyle(page),new DOMRect(0,0,window.innerWidth,window.innerHeight));return true;}function scheduleRects(){if(rafPending)return;rafPending=true;var done=false;function run(){if(done)return;done=true;reportRects();}requestAnimationFrame(run);setTimeout(run,150);}var sentScrollY=0;function scheduleAnchoredRects(){if(selected||pins.length>0||quotes.length>0)scheduleRects();}function setMode(on){mode=!!on;setAiming(false);document.documentElement.toggleAttribute("data-cwhr-mode",mode);if(!mode){hoverEl=keyEl=null;if(altLive)hideHover();clearSelection();}}function setComposing(open){document.documentElement.toggleAttribute("data-cwhr-composing",!!open);}function onPortMessage(ev){var data=ev.data;if(!data)return;if(data.type==="mode")setMode(data.on);else if(data.type==="composing")setComposing(data.open);else if(data.type==="chordLive")chordLive=!!data.on;else if(data.type==="alt"){altLive=!!data.on;altText=!!data.text;setAiming(false);}else if(data.type==="step")step(data.by);else if(data.type==="pick")pick();else if(data.type==="reveal"){revealId=data.id;revealed=false;reportRects();}else if(data.type==="pins"){pins=Array.isArray(data.pins)?data.pins:[];scheduleRects();}else if(data.type==="quotes"){quotes=Array.isArray(data.quotes)?data.quotes:[];quoteRanges=Object.create(null);scheduleRects();}else if(data.type==="clearSelection"){clearSelection();}else if(data.type==="clearTextSel"){var ts=window.getSelection();if(ts)ts.removeAllRanges();if(hasTextSel)port.postMessage({type:"textClear"});hasTextSel=false;}else if(data.type==="restoreScroll"){var ry=Number(data.y);if(isFinite(ry)&&ry>0){window.scrollTo(0,ry);window.addEventListener("load",function(){window.scrollTo(0,ry);});}}}function start(){injectStyle();var channel=new _MessageChannel();port=channel.port1;port.onmessage=onPortMessage;_topPost({type:READY_TYPE,token:"7f0a3b00-097e-44ac-a5d7-1f1ba22562ff"},"*",[channel.port2]);document.addEventListener("mousemove",onMouseMove,true);document.documentElement.addEventListener("mouseleave",onMouseLeave);document.addEventListener("click",onClick,true);function onSelCommit(){reportTextSel(true);}document.addEventListener("mousedown",onMouseDown,true);document.addEventListener("mouseup",function(){var s=window.getSelection();tookWords=altPress&&altText&&!!s&&/\S/.test(s.toString());reportTextSel(true,tookWords);},true);document.addEventListener("dragstart",function(ev){if(altPress)ev.preventDefault();},true);document.addEventListener("keyup",onSelCommit,true);document.addEventListener("keyup",onAltKey,true);document.addEventListener("keydown",onAltKey,true);window.addEventListener("blur",function(){setAiming(false);});document.addEventListener("selectionchange",function(){var s=window.getSelection();if(hasTextSel&&(!s||s.isCollapsed))reportTextSel(false);});document.addEventListener("keydown",function(ev){if(ev.key==="Escape"&&port)port.postMessage({type:"dismiss"});if(chordLive&&port&&ev.altKey){var editable=isField(deepTarget(ev));if(!editable&&ev.code==="KeyC"&&!ev.metaKey&&!ev.ctrlKey&&!ev.shiftKey)ev.preventDefault();if(!ev.repeat){port.postMessage({type:"chord",key:ev.key,code:ev.code,meta:ev.metaKey,ctrl:ev.ctrlKey,shift:ev.shiftKey,composing:ev.isComposing===true,editable:editable,});}}},true);var textSelPending=false;function scheduleTextSel(){if(textSelPending)return;textSelPending=true;requestAnimationFrame(function(){textSelPending=false;reportTextSel(false);});}function onLayoutChange(){scheduleRects();if((mode||aiming)&&hoverEl)scheduleCursor();if(hasTextSel)scheduleTextSel();}window.addEventListener("scroll",onLayoutChange,true);window.addEventListener("resize",onLayoutChange);window.addEventListener("resize",revealAgain);window.addEventListener("load",revealAgain);["wheel","pointerdown","mousedown","keydown"].forEach(function(type){window.addEventListener(type,endReveal,{capture:true,passive:true});});var observer=new MutationObserver(function(){quoteRanges=Object.create(null);scheduleAnchoredRects();if(hasTextSel)scheduleTextSel();});function observe(){if(document.body)observer.observe(document.body,{childList:true,subtree:true});}if(document.body)observe();else document.addEventListener("DOMContentLoaded",observe);setInterval(function(){if((window.scrollY||0)!==sentScrollY)scheduleRects();else scheduleAnchoredRects();},2000);}if(document.readyState==="loading"){document.addEventListener("DOMContentLoaded",start);}else{start();}})();
+</script><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>TNBfolio 미국 11월 PPI 리포트</title>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&amp;family=JetBrains+Mono:wght@400;700&amp;family=Noto+Serif+KR:wght@400;600;700&amp;display=swap"><style>*{box-sizing:border-box}html{color-scheme:light;-webkit-text-size-adjust:100%}body{margin:0;background:#fff;color:#1A1714;font:16px/1.75 'Noto Serif KR','Apple SD Gothic Neo','Malgun Gothic',serif;word-break:keep-all;overflow-wrap:break-word}
+header,main,footer,.ban{padding-left:max(20px,calc(50% - 460px));padding-right:max(20px,calc(50% - 460px))}
+header{background:#1A1714;color:#F8F7F5;padding-top:20px;padding-bottom:36px}.bar{display:flex;justify-content:space-between;font:13px 'JetBrains Mono',Menlo,monospace;color:#D9C48C;margin-bottom:44px}.k{margin:0;color:#D9C48C}h1{font:700 42px/1.3 'DM Serif Display','Noto Serif KR',serif;margin:8px 0 16px}.dek{max-width:680px;margin:0 0 22px;color:#DDD8CF}
+.dl{display:flex;gap:18px;align-items:center;flex-wrap:wrap;font-size:14px}.dl button{font:inherit;font-weight:700;background:#D9C48C;color:#1A1714;border:0;border-radius:4px;padding:9px 16px;min-height:44px;cursor:pointer}.dl label{display:flex;gap:7px;align-items:center;min-height:44px;cursor:pointer}.dl input{width:18px;height:18px;accent-color:#D9C48C}
+.ban{display:grid;grid-template-columns:1fr 1fr;gap:24px;background:#F8F7F5;padding-top:20px;padding-bottom:20px;border-bottom:1px solid #DAD6CE}.ban p{margin:0}.ban b{font:700 26px 'JetBrains Mono',Menlo,monospace;margin-right:8px}.ban span,.ban em,.kpi span,.kpi em{display:block;font-size:13.5px;font-style:normal;color:#5F5A52}
+main{padding-top:30px}.kpi{display:grid;grid-template-columns:repeat(4,1fr);border-top:2px solid #1A1714;border-bottom:1px solid #DAD6CE}.kpi>div{padding:14px 12px 14px 0}.kpi b{font:700 27px/1.5 'JetBrains Mono',Menlo,monospace}.kpi.s b{font-size:21px;color:#1B2A4A}.kpi.s{border-top-width:1px}
+section{margin-top:54px}h2{font:700 27px/1.4 'DM Serif Display','Noto Serif KR',serif;color:#1B2A4A;margin:0 0 14px}h2 i{font-style:normal;color:#9A7B2F;margin-right:10px;font-family:'Noto Serif KR',serif}h3{font-size:17px;margin:26px 0 8px;color:#1B2A4A}p{margin:0 0 14px}li{margin-bottom:9px}ul,ol{padding-left:22px;margin:16px 0}
+.tw{overflow-x:auto;-webkit-overflow-scrolling:touch}table{border-collapse:collapse;width:100%;font-size:15px}th{background:#F8F7F5;font-size:13.5px;border-top:2px solid #1A1714;border-bottom:1px solid #1A1714}th,td{padding:9px 10px;text-align:right;white-space:nowrap}td{border-bottom:1px solid #E8E4DC}th:first-child,td:first-child,.txt{text-align:left}td:first-child{white-space:normal}.num{font-family:'JetBrains Mono',Menlo,monospace}.num.b{font-weight:700}.txt.u{color:#B91C1C;font-weight:600}.txt.n{color:#5F5A52}td small{display:none}.fn{font-size:13px;color:#5F5A52;margin-top:8px}
+.g2{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:28px;margin:18px 0}.g3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:26px}figure{margin:0;min-width:0}figcaption{font-weight:700;font-size:14.5px;border-bottom:1px solid #DAD6CE;padding-bottom:6px;margin-bottom:10px}svg{display:block;width:100%;height:auto;max-width:480px;margin:0 auto}
+.card{border-top:2px solid #9A7B2F}.card h3{margin-top:12px}.card p{font-size:15px}.key{background:#F8F7F5;padding:18px 20px}.key b{font-size:18px}.key p{margin:6px 0 0}
+footer{margin-top:60px;padding-top:20px;padding-bottom:36px;background:#F8F7F5;font-size:13px;color:#5F5A52}footer p{margin:4px 0 0}
+@media(max-width:720px){h1{font-size:30px}.kpi{grid-template-columns:1fr 1fr}.g2,.g3{grid-template-columns:minmax(0,1fr)}h2{font-size:23px}th,td{padding:9px 6px}.ban{gap:14px}.ban b{display:block;font-size:24px}table{font-size:14px}.pce .txt{display:none}.pce td small{display:block;font-size:12.5px;line-height:1.4;color:#5F5A52}.pce td small.u{color:#B91C1C}}
+@media print{.dl{display:none}section{break-inside:avoid}}</style><style>.__cwhr-sel{outline:1px solid hsl(40 70% 40%) !important;outline-offset:0;}html[data-cwhr-mode]:not(#__cwhr_),html[data-cwhr-mode] :not(#__cwhr_){cursor:url("data:image/svg+xml,%3Csvg%20xmlns%3D'http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg'%20width%3D'24'%20height%3D'24'%20viewBox%3D'0%200%2024%2024'%3E%3Cpath%20d%3D'M12%20.5h0A11.5%2011.5%200%200%201%2023.5%2012v0A11.5%2011.5%200%200%201%2012%2023.5H2.5a2%202%200%200%201-2-2V12A11.5%2011.5%200%200%201%2012%20.5Z'%20fill%3D'%23fff'%20stroke%3D'rgba(0%2C0%2C0%2C0.22)'%20stroke-width%3D'1'%2F%3E%3C%2Fsvg%3E") 1 23, url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAYAAADgdz34AAACjklEQVR4AbRWS2gaURR9TGpiFTUEWpKQkA+EruqizWcRSBRT/G8KKpXiyo0ra1fVNiDFLmypFUo3iht/iO4Uay1FGwtFECl1p6KWLly4CGqrSMTY+wRFQ7WhGYd7Zu697845b+7M8B6BJh+UxcXFG3a7XeTxeHQAC+C12+1+ZLPZhHgMbp8FjLWxAkaj8U48Hg8lEomfIpEoLBaLLTKZTAd4LJFI3kD8HsZ+xGKxoMFgYI9T+JvAtUAg8FylUn3hcDj8ra0t6vLyMmKxWIhCofSAfZyDMRqXy+Wr1eqvPp/vKYjMAEZsRMDpdN6MRCKf+Xz+8cbGBm2kckIAtXShUGgKh8Mnfr9/Ybh0IKDT6a4vLS19EggE+wwGY7jmUj6TyUTQyv35+fmP0MbBexkISKVS+97e3u1LsU0oAo67Go3G1i/pCZjN5t3Nzc0H/zPzPlH/ip8EWvbQYrHs4hwWmN3e3n62traGfZy7MtbX12fYbPYTIKIQOzs7C6urq/cgINVWVlaO4EtjEXq9nken06mksgMZtJthtVp5xNzcHBsEIEWu0Wg0RKVS2USz2WTigFx6hPCkMTfRarXgB6WQzd/j63Q6bdK+nB7j0KnRaCCCIMpTE4D2oEql8m1qAvV6/VSr1U5PIJvN+qFjv6fyBIVC4ZfD4XgJAmekC9RqNZROp1+FQqESCCDSBWCVO1EoFC8wOQZpAnjm0Wj0O/xX94H4HNAzotvtNnreFU6lUgllMplAMpnclcvlp8NURC6Xi8BLGc5N9NvtNqpWq6hcLqN8Pn8OLUkAMe/g4EAOG4WzizcTJpPpA6zFIpfL9Ra2I45/IRgM2lKp1LtisXjs9XpvHR4eHimVythF4n78BwAA//8r8OPFAAAABklEQVQDAPCY8Oae0TJxAAAAAElFTkSuQmCC") 1 23, default !important;}html[data-cwhr-mode][data-cwhr-composing]:not(#__cwhr_),html[data-cwhr-mode][data-cwhr-composing] :not(#__cwhr_){cursor:default !important;}html[data-cwhr-aim]:not(#__cwhr_),html[data-cwhr-aim] :not(#__cwhr_){cursor:url("data:image/svg+xml,%3Csvg%20xmlns%3D'http%3A%2F%2Fwww.w3.org%2F2000%2Fsvg'%20width%3D'24'%20height%3D'24'%20viewBox%3D'0%200%2024%2024'%3E%3Cpath%20d%3D'M12%20.5h0A11.5%2011.5%200%200%201%2023.5%2012v0A11.5%2011.5%200%200%201%2012%2023.5H2.5a2%202%200%200%201-2-2V12A11.5%2011.5%200%200%201%2012%20.5Z'%20fill%3D'%23fff'%20stroke%3D'rgba(0%2C0%2C0%2C0.22)'%20stroke-width%3D'1'%2F%3E%3C%2Fsvg%3E") 1 23, url("data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABgAAAAYCAYAAADgdz34AAACjklEQVR4AbRWS2gaURR9TGpiFTUEWpKQkA+EruqizWcRSBRT/G8KKpXiyo0ra1fVNiDFLmypFUo3iht/iO4Uay1FGwtFECl1p6KWLly4CGqrSMTY+wRFQ7WhGYd7Zu697845b+7M8B6BJh+UxcXFG3a7XeTxeHQAC+C12+1+ZLPZhHgMbp8FjLWxAkaj8U48Hg8lEomfIpEoLBaLLTKZTAd4LJFI3kD8HsZ+xGKxoMFgYI9T+JvAtUAg8FylUn3hcDj8ra0t6vLyMmKxWIhCofSAfZyDMRqXy+Wr1eqvPp/vKYjMAEZsRMDpdN6MRCKf+Xz+8cbGBm2kckIAtXShUGgKh8Mnfr9/Ybh0IKDT6a4vLS19EggE+wwGY7jmUj6TyUTQyv35+fmP0MbBexkISKVS+97e3u1LsU0oAo67Go3G1i/pCZjN5t3Nzc0H/zPzPlH/ip8EWvbQYrHs4hwWmN3e3n62traGfZy7MtbX12fYbPYTIKIQOzs7C6urq/cgINVWVlaO4EtjEXq9nken06mksgMZtJthtVp5xNzcHBsEIEWu0Wg0RKVS2USz2WTigFx6hPCkMTfRarXgB6WQzd/j63Q6bdK+nB7j0KnRaCCCIMpTE4D2oEql8m1qAvV6/VSr1U5PIJvN+qFjv6fyBIVC4ZfD4XgJAmekC9RqNZROp1+FQqESCCDSBWCVO1EoFC8wOQZpAnjm0Wj0O/xX94H4HNAzotvtNnreFU6lUgllMplAMpnclcvlp8NURC6Xi8BLGc5N9NvtNqpWq6hcLqN8Pn8OLUkAMe/g4EAOG4WzizcTJpPpA6zFIpfL9Ra2I45/IRgM2lKp1LtisXjs9XpvHR4eHimVythF4n78BwAA//8r8OPFAAAABklEQVQDAPCY8Oae0TJxAAAAAElFTkSuQmCC") 1 23, default !important;}</style><style id="tnb-mobile">
+@media (max-width: 640px) {
+  html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+  html, body { margin: 0 !important; min-width: 0 !important;
+    max-width: 100% !important; overflow-x: hidden !important; }
+  body { width: auto !important; padding: 14px !important;
+    box-sizing: border-box !important; font-size: 16px !important; line-height: 1.65 !important; }
+  /* 넘침 방지 (자식이 화면 밖으로 못 나감) */
+  body * { max-width: 100% !important; box-sizing: border-box !important; }
+  /* 고정폭 컨테이너만 유동화 (이미 반응형인 flex/row 등은 건드리지 않음) */
+  [class*="container"], [class*="wrapper"], [class*="wrap"],
+  main, header, section, article, footer { width: auto !important; min-width: 0 !important; }
+  /* 다단 그리드 → 세로 스택 (그리드에 한함) */
+  [style*="grid-template-columns"], [class*="grid"] {
+    display: block !important; grid-template-columns: 1fr !important; }
+  /* 이미지/미디어 반응형 */
+  img, svg, canvas, video, iframe { max-width: 100% !important; height: auto !important; }
+  /* 넓은 표는 가로 스크롤 허용(찌그러짐 방지) */
+  table { display: block !important; width: 100% !important; overflow-x: auto !important;
+    -webkit-overflow-scrolling: touch; }
+}
+</style>
+</head><body id="artifacts-component-root-html">
+<header><div class="bar"><b>TNBfolio</b><span>2026. 12. 15.</span></div>
+<p class="k">미국 11월 생산자물가지수(PPI)</p>
+<h1>근원 PPI는 뜨거웠지만<br>PCE로 가는 길은 온건했다</h1>
+<p class="dek">항공료와 증권중개 수수료만 튀었다. 비중이 큰 의료와 포트폴리오 운용은 잠잠했다. 근원 PPI 0.4% 상승을 근원 PCE 과열로 곧장 읽을 근거는 약하다.</p>
+<div class="dl"><button type="button" id="dl">⬇ 리포트 다운로드</button><label><input type="checkbox" id="auto"> 자동 다운로드</label></div></header>
+<div class="ban"><div><span>식품·에너지 제외, 전월비</span><p><b style="color:#B91C1C">+0.4%</b> 예상 +0.2%</p><em>예상을 웃돌았다</em></div><div><span>식품·에너지 제외, 전년비</span><p><b style="color:#047857">+4.9%</b> 예상 +5.1%</p><em>예상을 밑돌았다</em></div></div>
+<main>
+<div class="kpi">
+<div><span>최종수요 전월비</span><b style="color:#047857">−0.1%</b><em>전년비 +5.7%</em></div>
+<div><span>항공 여객 전월비</span><b style="color:#B91C1C">+2.7%</b><em>전년비 +17.3%</em></div>
+<div><span>포트폴리오 운용 전월비</span><b style="color:#047857">−0.1%</b><em>전년비 +16.1%</em></div>
+<div><span>병원 외래 전월비</span><b style="color:#B91C1C">+0.3%</b><em>전년비 +1.3%</em></div></div>
+<section><h2><i>①</i>PCE에 들어가는 항목</h2><p>근원 PCE는 일부 서비스 가격을 CPI가 아니라 PPI에서 가져온다. 그래서 PPI 발표일에는 헤드라인보다 아래 항목이 더 중요하다.</p>
+<div class="tw"><table class="pce"><thead><tr><th>항목</th><th>9월</th><th>10월</th><th>11월</th><th>전년비</th><th class="txt">PCE 영향</th></tr></thead><tbody><tr><td>항공 여객<small class="u">뚜렷한 상방</small></td><td class="num" style="color:#B91C1C">+4.8</td><td class="num" style="color:#047857">−1.5</td><td class="num b" style="color:#B91C1C">+2.7</td><td class="num b" style="color:#B91C1C">+17.3</td><td class="txt u">뚜렷한 상방</td></tr><tr><td>포트폴리오 운용*<small class="n">전월비 중립, 전년비 부담</small></td><td class="num" style="color:#B91C1C">+0.8</td><td class="num" style="color:#047857">−0.2</td><td class="num b" style="color:#047857">−0.1</td><td class="num b" style="color:#B91C1C">+16.1</td><td class="txt n">전월비 중립, 전년비 부담</td></tr><tr><td>증권중개·투자자문*<small class="u">소폭 상방(일부만 반영)</small></td><td class="num" style="color:#047857">−2.5</td><td class="num" style="color:#047857">−0.1</td><td class="num b" style="color:#B91C1C">+3.5</td><td class="num b" style="color:#B91C1C">+10.4</td><td class="txt u">소폭 상방(일부만 반영)</td></tr><tr><td>병원 외래<small class="u">소폭 상방</small></td><td class="num" style="color:#B91C1C">+0.2</td><td class="num" style="color:#047857">−0.3</td><td class="num b" style="color:#B91C1C">+0.3</td><td class="num b" style="color:#B91C1C">+1.3</td><td class="txt u">소폭 상방</td></tr><tr><td>병원 입원<small class="u">소폭 상방</small></td><td class="num" style="color:#B91C1C">+0.3</td><td class="num" style="color:#047857">−0.1</td><td class="num b" style="color:#B91C1C">+0.2</td><td class="num b" style="color:#B91C1C">+2.7</td><td class="txt u">소폭 상방</td></tr><tr><td>의사 진료<small class="n">안정</small></td><td class="num" style="color:#B91C1C">+0.1</td><td class="num" style="color:#B91C1C">+0.1</td><td class="num b" style="color:#B91C1C">+0.1</td><td class="num b" style="color:#B91C1C">+1.3</td><td class="txt n">안정</td></tr><tr><td>요양시설<small class="n">안정</small></td><td class="num" style="color:#B91C1C">+0.4</td><td class="num" style="color:#047857">−0.3</td><td class="num b" style="color:#B91C1C">+0.1</td><td class="num b" style="color:#B91C1C">+3.1</td><td class="txt n">안정</td></tr><tr><td>재택간호·호스피스<small class="n">안정</small></td><td class="num" style="color:#047857">−0.6</td><td class="num" style="color:#047857">−0.1</td><td class="num b" style="color:#B91C1C">+0.1</td><td class="num b" style="color:#B91C1C">+1.2</td><td class="txt n">안정</td></tr><tr><td>검사·영상진단*<small class="n">중립</small></td><td class="num" style="color:#6B665E">0.0</td><td class="num" style="color:#6B665E">0.0</td><td class="num b" style="color:#6B665E">0.0</td><td class="num b" style="color:#B91C1C">+1.0</td><td class="txt n">중립</td></tr><tr><td>손해보험*<small class="n">중립(자동차보험 참고용)</small></td><td class="num" style="color:#B91C1C">+0.1</td><td class="num" style="color:#6B665E">0.0</td><td class="num b" style="color:#6B665E">0.0</td><td class="num b" style="color:#B91C1C">+1.2</td><td class="txt n">중립(자동차보험 참고용)</td></tr></tbody></table></div><p class="fn">단위 %. 전월비는 계절조정, 전년비는 비조정 기준이다. *는 계절조정이 없는 항목이다.</p>
+<div class="g2"><figure><figcaption>11월 전월비 (%)</figcaption><svg xmlns="http://www.w3.org/2000/svg" width="400" height="282" viewBox="0 0 400 282" role="img" aria-label="PCE 반영 항목 11월 전월비" preserveAspectRatio="xMidYMid meet"><line x1="164.24489795918367" y1="4.0" x2="164.24489795918367" y2="278.0" stroke="#8A857B" stroke-width="1"></line><text x="110.0" y="22.0" text-anchor="end" font-size="12" fill="#1A1714" font-weight="400" font-family="'Noto Serif KR','Apple SD Gothic Neo','Malgun Gothic',serif">항공 여객</text><rect x="164.2" y="10.0" width="126.7" height="16.0" fill="#B91C1C"></rect><text x="296.0" y="23.0" text-anchor="start" font-size="12" fill="#B91C1C" font-weight="700" font-family="'JetBrains Mono',Menlo,Consolas,monospace">+2.7</text><text x="110.0" y="49.0" text-anchor="end" font-size="12" fill="#1A1714" font-weight="400" font-family="'Noto Serif KR','Apple SD Gothic Neo','Malgun Gothic',serif">포트폴리오 운용</text><rect x="159.6" y="37.0" width="4.7" height="16.0" fill="#047857"></rect><text x="154.6" y="50.0" text-anchor="end" font-size="12" fill="#047857" font-weight="700" font-family="'JetBrains Mono',Menlo,Consolas,monospace">−0.1</text><text x="110.0" y="76.0" text-anchor="end" font-size="12" fill="#1A1714" font-weight="400" font-family="'Noto Serif KR','Apple SD Gothic Neo','Malgun Gothic',serif">증권중개·투자자문</text><rect x="164.2" y="64.0" width="164.3" height="16.0" fill="#B91C1C"></rect><text x="333.5" y="77.0" text-anchor="start" font-size="12" fill="#B91C1C" font-weight="700" font-family="'JetBrains Mono',Menlo,Consolas,monospace">+3.5</text><text x="110.0" y="103.0" text-anchor="end" font-size="12" fill="#1A1714" font-weight="400" font-family="'Noto Serif KR','Apple SD Gothic Neo','Malgun Gothic',serif">병원 외래</text><rect x="164.2" y="91.0" width="14.1" height="16.0" fill="#B91C1C"></rect><text x="183.3" y="104.0" text-anchor="start" font-size="12" fill="#B91C1C" font-weight="700" font-family="'JetBrains Mono',Menlo,Consolas,monospace">+0.3</text><text x="110.0" y="130.0" text-anchor="end" font-size="12" fill="#1A1714" font-weight="400" font-family="'Noto Serif KR','Apple SD Gothic Neo','Malgun Gothic',serif">병원 입원</text><rect x="164.2" y="118.0" width="9.4" height="16.0" fill="#B91C1C"></rect><text x="178.6" y="131.0" text-anchor="start" font-size="12" fill="#B91C1C" font-weight="700" font-family="'JetBrains Mono',Menlo,Consolas,monospace">+0.2</text><text x="110.0" y="157.0" text-anchor="end" font-size="12" fill="#1A1714" font-weight="400" font-family="'Noto Serif KR','Apple SD Gothic Neo','Malgun Gothic',serif">의사 진료</text><rect x="164.2" y="145.0" width="4.7" height="16.0" fill="#B91C1C"></rect><text x="173.9" y="158.0" text-anchor="start" font-size="12" fill="#B91C1C" font-weight="700" font-family="'JetBrains Mono',Menlo,Consolas,monospace">+0.1</text><text x="110.0" y="184.0" text-anchor="end" font-size="12" fill="#1A1714" font-weight="400" font-family="'Noto Serif KR','Apple SD Gothic Neo','Malgun Gothic',serif">요양시설</text><rect x="164.2" y="172.0" width="4.7" height="16.0" fill="#B91C1C"></rect><text x="173.9" y="185.0" text-anchor="start" font-size="12" fill="#B91C1C" font-weight="700" font-family="'JetBrains Mono',Menlo,Consolas,monospace">+0.1</text><text x="110.0" y="211.0" text-anchor="end" font-size="12" fill="#1A1714" font-weight="400" font-family="'Noto Serif KR','Apple SD Gothic Neo','Malgun Gothic',serif">재택간호·호스피스</text><rect x="164.2" y="199.0" width="4.7" height="16.0" fill="#B91C1C"></rect><text x="173.9" y="212.0" text-anchor="start" font-size="12" fill="#B91C1C" font-weight="700" font-family="'JetBrains Mono',Menlo,Consolas,monospace">+0.1</text><text x="110.0" y="238.0" text-anchor="end" font-size="12" fill="#1A1714" font-weight="400" font-family="'Noto Serif KR','Apple SD Gothic Neo','Malgun Gothic',serif">검사·영상진단</text><rect x="164.2" y="226.0" width="0.8" height="16.0" fill="#6B665E"></rect><text x="169.2" y="239.0" text-anchor="start" font-size="12" fill="#6B665E" font-weight="700" font-family="'JetBrains Mono',Menlo,Consolas,monospace">0.0</text><text x="110.0" y="265.0" text-anchor="end" font-size="12" fill="#1A1714" font-weight="400" font-family="'Noto Serif KR','Apple SD Gothic Neo','Malgun Gothic',serif">손해보험</text><rect x="164.2" y="253.0" width="0.8" height="16.0" fill="#6B665E"></rect><text x="169.2" y="266.0" text-anchor="start" font-size="12" fill="#6B665E" font-weight="700" font-family="'JetBrains Mono',Menlo,Consolas,monospace">0.0</text></svg></figure><figure><figcaption>전년비 (%)</figcaption><svg xmlns="http://www.w3.org/2000/svg" width="400" height="282" viewBox="0 0 400 282" role="img" aria-label="PCE 반영 항목 전년비" preserveAspectRatio="xMidYMid meet"><line x1="122.0" y1="4.0" x2="122.0" y2="278.0" stroke="#8A857B" stroke-width="1"></line><text x="110.0" y="22.0" text-anchor="end" font-size="12" fill="#1A1714" font-weight="400" font-family="'Noto Serif KR','Apple SD Gothic Neo','Malgun Gothic',serif">항공 여객</text><rect x="122.0" y="10.0" width="209.4" height="16.0" fill="#1B2A4A"></rect><text x="336.4" y="23.0" text-anchor="start" font-size="12" fill="#1B2A4A" font-weight="700" font-family="'JetBrains Mono',Menlo,Consolas,monospace">+17.3</text><text x="110.0" y="49.0" text-anchor="end" font-size="12" fill="#1A1714" font-weight="400" font-family="'Noto Serif KR','Apple SD Gothic Neo','Malgun Gothic',serif">포트폴리오 운용</text><rect x="122.0" y="37.0" width="194.9" height="16.0" fill="#1B2A4A"></rect><text x="321.9" y="50.0" text-anchor="start" font-size="12" fill="#1B2A4A" font-weight="700" font-family="'JetBrains Mono',Menlo,Consolas,monospace">+16.1</text><text x="110.0" y="76.0" text-anchor="end" font-size="12" fill="#1A1714" font-weight="400" font-family="'Noto Serif KR','Apple SD Gothic Neo','Malgun Gothic',serif">증권중개·투자자문</text><rect x="122.0" y="64.0" width="125.9" height="16.0" fill="#1B2A4A"></rect><text x="252.9" y="77.0" text-anchor="start" font-size="12" fill="#1B2A4A" font-weight="700" font-family="'JetBrains Mono',Menlo,Consolas,monospace">+10.4</text><text x="110.0" y="103.0" text-anchor="end" font-size="12" fill="#1A1714" font-weight="400" font-family="'Noto Serif KR','Apple SD Gothic Neo','Malgun Gothic',serif">병원 외래</text><rect x="122.0" y="91.0" width="15.7" height="16.0" fill="#1B2A4A"></rect><text x="142.7" y="104.0" text-anchor="start" font-size="12" fill="#1B2A4A" font-weight="700" font-family="'JetBrains Mono',Menlo,Consolas,monospace">+1.3</text><text x="110.0" y="130.0" text-anchor="end" font-size="12" fill="#1A1714" font-weight="400" font-family="'Noto Serif KR','Apple SD Gothic Neo','Malgun Gothic',serif">병원 입원</text><rect x="122.0" y="118.0" width="32.7" height="16.0" fill="#1B2A4A"></rect><text x="159.7" y="131.0" text-anchor="start" font-size="12" fill="#1B2A4A" font-weight="700" font-family="'JetBrains Mono',Menlo,Consolas,monospace">+2.7</text><text x="110.0" y="157.0" text-anchor="end" font-size="12" fill="#1A1714" font-weight="400" font-family="'Noto Serif KR','Apple SD Gothic Neo','Malgun Gothic',serif">의사 진료</text><rect x="122.0" y="145.0" width="15.7" height="16.0" fill="#1B2A4A"></rect><text x="142.7" y="158.0" text-anchor="start" font-size="12" fill="#1B2A4A" font-weight="700" font-family="'JetBrains Mono',Menlo,Consolas,monospace">+1.3</text><text x="110.0" y="184.0" text-anchor="end" font-size="12" fill="#1A1714" font-weight="400" font-family="'Noto Serif KR','Apple SD Gothic Neo','Malgun Gothic',serif">요양시설</text><rect x="122.0" y="172.0" width="37.5" height="16.0" fill="#1B2A4A"></rect><text x="164.5" y="185.0" text-anchor="start" font-size="12" fill="#1B2A4A" font-weight="700" font-family="'JetBrains Mono',Menlo,Consolas,monospace">+3.1</text><text x="110.0" y="211.0" text-anchor="end" font-size="12" fill="#1A1714" font-weight="400" font-family="'Noto Serif KR','Apple SD Gothic Neo','Malgun Gothic',serif">재택간호·호스피스</text><rect x="122.0" y="199.0" width="14.5" height="16.0" fill="#1B2A4A"></rect><text x="141.5" y="212.0" text-anchor="start" font-size="12" fill="#1B2A4A" font-weight="700" font-family="'JetBrains Mono',Menlo,Consolas,monospace">+1.2</text><text x="110.0" y="238.0" text-anchor="end" font-size="12" fill="#1A1714" font-weight="400" font-family="'Noto Serif KR','Apple SD Gothic Neo','Malgun Gothic',serif">검사·영상진단</text><rect x="122.0" y="226.0" width="12.1" height="16.0" fill="#1B2A4A"></rect><text x="139.1" y="239.0" text-anchor="start" font-size="12" fill="#1B2A4A" font-weight="700" font-family="'JetBrains Mono',Menlo,Consolas,monospace">+1.0</text><text x="110.0" y="265.0" text-anchor="end" font-size="12" fill="#1A1714" font-weight="400" font-family="'Noto Serif KR','Apple SD Gothic Neo','Malgun Gothic',serif">손해보험</text><rect x="122.0" y="253.0" width="14.5" height="16.0" fill="#1B2A4A"></rect><text x="141.5" y="266.0" text-anchor="start" font-size="12" fill="#1B2A4A" font-weight="700" font-family="'JetBrains Mono',Menlo,Consolas,monospace">+1.2</text></svg></figure></div></section><section><h2><i>②</i>항목별로 읽기</h2><div class="g2"><figure><figcaption>항공 여객 전월비 (%)</figcaption><svg xmlns="http://www.w3.org/2000/svg" width="400" height="216" viewBox="0 0 400 216" role="img" aria-label="항공 여객 전월비" preserveAspectRatio="xMidYMid meet"><line x1="20" y1="116.0" x2="384" y2="116.0" stroke="#8A857B" stroke-width="1"></line><rect x="36.0" y="116.0" width="40.0" height="46.5" fill="#047857"></rect><text x="56.0" y="178.5" text-anchor="middle" font-size="13" fill="#047857" font-weight="700" font-family="'JetBrains Mono',Menlo,Consolas,monospace">−3.1</text><text x="56.0" y="208.0" text-anchor="middle" font-size="12" fill="#6B665E" font-weight="400" font-family="'Noto Serif KR','Apple SD Gothic Neo','Malgun Gothic',serif">7월</text><rect x="109.0" y="77.0" width="40.0" height="39.0" fill="#B91C1C"></rect><text x="129.0" y="71.0" text-anchor="middle" font-size="13" fill="#B91C1C" font-weight="700" font-family="'JetBrains Mono',Menlo,Consolas,monospace">+2.6</text><text x="129.0" y="208.0" text-anchor="middle" font-size="12" fill="#6B665E" font-weight="400" font-family="'Noto Serif KR','Apple SD Gothic Neo','Malgun Gothic',serif">8월</text><rect x="182.0" y="44.0" width="40.0" height="72.0" fill="#B91C1C"></rect><text x="202.0" y="38.0" text-anchor="middle" font-size="13" fill="#B91C1C" font-weight="700" font-family="'JetBrains Mono',Menlo,Consolas,monospace">+4.8</text><text x="202.0" y="208.0" text-anchor="middle" font-size="12" fill="#6B665E" font-weight="400" font-family="'Noto Serif KR','Apple SD Gothic Neo','Malgun Gothic',serif">9월</text><rect x="255.0" y="116.0" width="40.0" height="22.5" fill="#047857"></rect><text x="275.0" y="154.5" text-anchor="middle" font-size="13" fill="#047857" font-weight="700" font-family="'JetBrains Mono',Menlo,Consolas,monospace">−1.5</text><text x="275.0" y="208.0" text-anchor="middle" font-size="12" fill="#6B665E" font-weight="400" font-family="'Noto Serif KR','Apple SD Gothic Neo','Malgun Gothic',serif">10월</text><rect x="328.0" y="75.5" width="40.0" height="40.5" fill="#B91C1C"></rect><text x="348.0" y="69.5" text-anchor="middle" font-size="13" fill="#B91C1C" font-weight="700" font-family="'JetBrains Mono',Menlo,Consolas,monospace">+2.7</text><text x="348.0" y="208.0" text-anchor="middle" font-size="12" fill="#6B665E" font-weight="400" font-family="'Noto Serif KR','Apple SD Gothic Neo','Malgun Gothic',serif">11월</text></svg></figure><figure><figcaption>포트폴리오 운용 전월비 (%)</figcaption><svg xmlns="http://www.w3.org/2000/svg" width="400" height="216" viewBox="0 0 400 216" role="img" aria-label="포트폴리오 운용 전월비" preserveAspectRatio="xMidYMid meet"><line x1="20" y1="139.2" x2="384" y2="139.2" stroke="#8A857B" stroke-width="1"></line><rect x="36.0" y="38.7" width="40.0" height="100.5" fill="#B91C1C"></rect><text x="56.0" y="32.7" text-anchor="middle" font-size="13" fill="#B91C1C" font-weight="700" font-family="'JetBrains Mono',Menlo,Consolas,monospace">+7.1</text><text x="56.0" y="208.0" text-anchor="middle" font-size="12" fill="#6B665E" font-weight="400" font-family="'Noto Serif KR','Apple SD Gothic Neo','Malgun Gothic',serif">7월</text><rect x="109.0" y="139.2" width="40.0" height="22.6" fill="#047857"></rect><text x="129.0" y="177.8" text-anchor="middle" font-size="13" fill="#047857" font-weight="700" font-family="'JetBrains Mono',Menlo,Consolas,monospace">−1.6</text><text x="129.0" y="208.0" text-anchor="middle" font-size="12" fill="#6B665E" font-weight="400" font-family="'Noto Serif KR','Apple SD Gothic Neo','Malgun Gothic',serif">8월</text><rect x="182.0" y="127.9" width="40.0" height="11.3" fill="#B91C1C"></rect><text x="202.0" y="121.9" text-anchor="middle" font-size="13" fill="#B91C1C" font-weight="700" font-family="'JetBrains Mono',Menlo,Consolas,monospace">+0.8</text><text x="202.0" y="208.0" text-anchor="middle" font-size="12" fill="#6B665E" font-weight="400" font-family="'Noto Serif KR','Apple SD Gothic Neo','Malgun Gothic',serif">9월</text><rect x="255.0" y="139.2" width="40.0" height="2.8" fill="#047857"></rect><text x="275.0" y="158.0" text-anchor="middle" font-size="13" fill="#047857" font-weight="700" font-family="'JetBrains Mono',Menlo,Consolas,monospace">−0.2</text><text x="275.0" y="208.0" text-anchor="middle" font-size="12" fill="#6B665E" font-weight="400" font-family="'Noto Serif KR','Apple SD Gothic Neo','Malgun Gothic',serif">10월</text><rect x="328.0" y="139.2" width="40.0" height="1.4" fill="#047857"></rect><text x="348.0" y="156.6" text-anchor="middle" font-size="13" fill="#047857" font-weight="700" font-family="'JetBrains Mono',Menlo,Consolas,monospace">−0.1</text><text x="348.0" y="208.0" text-anchor="middle" font-size="12" fill="#6B665E" font-weight="400" font-family="'Noto Serif KR','Apple SD Gothic Neo','Malgun Gothic',serif">11월</text></svg></figure></div>
+<ul><li><b>항공료가 상방 요인의 중심이다.</b> 10월 하락(−1.5%)을 되돌리고도 남았다. 전년비 17.3%는 PCE 반영 항목 중 가장 높다.</li>
+<li><b>포트폴리오 운용은 모멘텀이 꺾였다.</b> 전년비 16.1%에는 7월 7.1% 급등의 영향이 크다. 8~11월 누적으로는 약 1.1% 내렸다.</li>
+<li><b>의료는 안정적이다.</b> 병원이 10월 하락에서 반등했지만 전월비는 0.3% 이하다. 의료 항목의 전년비는 1.0~3.1%에 머문다.</li>
+<li><b>증권중개는 3.5% 올랐다.</b> 다만 PCE에는 일부만 반영되므로 숫자만큼의 충격은 아니다.</li></ul>
+<h3>소비 관련 PPI 묶음</h3><div class="tw"><table class=""><thead><tr><th>항목</th><th>9월</th><th>10월</th><th>11월</th><th>전년비</th></tr></thead><tbody><tr><td>개인소비 (식품·에너지·유통 마진 제외)</td><td class="num" style="color:#B91C1C">+0.5</td><td class="num" style="color:#B91C1C">+0.2</td><td class="num b" style="color:#B91C1C">+0.3</td><td class="num b" style="color:#B91C1C">+4.3</td></tr><tr><td>개인소비 (운송·창고도 제외)</td><td class="num" style="color:#B91C1C">+0.3</td><td class="num" style="color:#6B665E">0.0</td><td class="num b" style="color:#B91C1C">+0.3</td><td class="num b" style="color:#B91C1C">+3.6</td></tr></tbody></table></div></section><section><h2><i>③</i>근원 PCE에 주는 의미</h2><div class="key"><b>PPI 항목의 11월 근원 PCE 기여는 약 +0.05~0.06%p로 추정한다.</b><p>항공이 약 0.03%p, 병원이 약 0.02%p이고 나머지는 미미하다. 항공 약 1%, 병원 약 8~9%의 비중을 가정한 TNBfolio 어림값이며, 증권중개는 뺐다.</p></div>
+<h3>PPI 발표 전 11월 근원 PCE 전월비 추정치</h3>
+<div class="kpi s"><div><span>Barclays</span><b>0.16%</b></div><div><span>도이체방크</span><b>0.17%</b></div><div><span>골드만삭스</span><b>0.18%</b></div><div><span>BofA</span><b>0.21%</b></div></div>
+<ul><li><b>전망을 크게 바꿀 정도는 아니다.</b> 0.2% 안팎을 유지하되 소폭 상방으로 본다. 위 추정치는 모두 PPI 발표 전 수치이며, 발표 후 수정치는 반영하지 않았다.</li>
+<li><b>10월 PCE는 하향 수정될 여지가 있다.</b> 10월 수치로 보도된 포트폴리오 운용 +0.72%, 병원 외래 +0.76%가 이번 표에서는 각각 −0.2%, −0.3%다. 보도 수치는 10월 발표 원문과 대조하지 못했다.</li></ul></section><section><h2><i>④</i>PPI 전체 흐름</h2><div class="g2"><figure><figcaption>전월비 추이 (%)</figcaption><svg xmlns="http://www.w3.org/2000/svg" width="400" height="242" viewBox="0 0 400 242" role="img" aria-label="월별 전월비 추이" preserveAspectRatio="xMidYMid meet"><rect x="32.0" y="6.0" width="12.0" height="10.0" fill="#A9B8CC"></rect><text x="49.0" y="15.0" text-anchor="start" font-size="12" fill="#1A1714" font-weight="400" font-family="'Noto Serif KR','Apple SD Gothic Neo','Malgun Gothic',serif">최종수요</text><rect x="150.0" y="6.0" width="12.0" height="10.0" fill="#B91C1C"></rect><text x="167.0" y="15.0" text-anchor="start" font-size="12" fill="#1A1714" font-weight="400" font-family="'Noto Serif KR','Apple SD Gothic Neo','Malgun Gothic',serif">식품·에너지·유통 제외</text><line x1="30" y1="180.6" x2="392" y2="180.6" stroke="#8A857B" stroke-width="1"></line><text x="25.0" y="184.6" text-anchor="end" font-size="11" fill="#6B665E" font-weight="400" font-family="'JetBrains Mono',Menlo,Consolas,monospace">0</text><line x1="30" y1="132.1" x2="392" y2="132.1" stroke="#E8E4DC" stroke-width="1"></line><text x="25.0" y="136.1" text-anchor="end" font-size="11" fill="#6B665E" font-weight="400" font-family="'JetBrains Mono',Menlo,Consolas,monospace">0.5</text><line x1="30" y1="83.5" x2="392" y2="83.5" stroke="#E8E4DC" stroke-width="1"></line><text x="25.0" y="87.5" text-anchor="end" font-size="11" fill="#6B665E" font-weight="400" font-family="'JetBrains Mono',Menlo,Consolas,monospace">1</text><line x1="30" y1="35.0" x2="392" y2="35.0" stroke="#E8E4DC" stroke-width="1"></line><text x="25.0" y="39.0" text-anchor="end" font-size="11" fill="#6B665E" font-weight="400" font-family="'JetBrains Mono',Menlo,Consolas,monospace">1.5</text><text x="46.0" y="222.0" text-anchor="middle" font-size="11" fill="#6B665E" font-weight="400" font-family="'JetBrains Mono',Menlo,Consolas,monospace">11</text><text x="73.5" y="222.0" text-anchor="middle" font-size="11" fill="#6B665E" font-weight="400" font-family="'JetBrains Mono',Menlo,Consolas,monospace">12</text><text x="101.0" y="222.0" text-anchor="middle" font-size="11" fill="#6B665E" font-weight="400" font-family="'JetBrains Mono',Menlo,Consolas,monospace">1</text><text x="128.5" y="222.0" text-anchor="middle" font-size="11" fill="#6B665E" font-weight="400" font-family="'JetBrains Mono',Menlo,Consolas,monospace">2</text><text x="156.0" y="222.0" text-anchor="middle" font-size="11" fill="#6B665E" font-weight="400" font-family="'JetBrains Mono',Menlo,Consolas,monospace">3</text><text x="183.5" y="222.0" text-anchor="middle" font-size="11" fill="#6B665E" font-weight="400" font-family="'JetBrains Mono',Menlo,Consolas,monospace">4</text><text x="211.0" y="222.0" text-anchor="middle" font-size="11" fill="#6B665E" font-weight="400" font-family="'JetBrains Mono',Menlo,Consolas,monospace">5</text><text x="238.5" y="222.0" text-anchor="middle" font-size="11" fill="#6B665E" font-weight="400" font-family="'JetBrains Mono',Menlo,Consolas,monospace">6</text><text x="266.0" y="222.0" text-anchor="middle" font-size="11" fill="#6B665E" font-weight="400" font-family="'JetBrains Mono',Menlo,Consolas,monospace">7</text><text x="293.5" y="222.0" text-anchor="middle" font-size="11" fill="#6B665E" font-weight="400" font-family="'JetBrains Mono',Menlo,Consolas,monospace">8</text><text x="321.0" y="222.0" text-anchor="middle" font-size="11" fill="#6B665E" font-weight="400" font-family="'JetBrains Mono',Menlo,Consolas,monospace">9</text><text x="348.5" y="222.0" text-anchor="middle" font-size="11" fill="#6B665E" font-weight="400" font-family="'JetBrains Mono',Menlo,Consolas,monospace">10</text><text x="376.0" y="222.0" text-anchor="middle" font-size="11" fill="#6B665E" font-weight="400" font-family="'JetBrains Mono',Menlo,Consolas,monospace">11</text><text x="46.0" y="237.0" text-anchor="middle" font-size="10" fill="#6B665E" font-weight="400" font-family="'JetBrains Mono',Menlo,Consolas,monospace">2025</text><text x="101.0" y="237.0" text-anchor="middle" font-size="10" fill="#6B665E" font-weight="400" font-family="'JetBrains Mono',Menlo,Consolas,monospace">2026</text><rect x="38.0" y="141.8" width="16.0" height="38.8" fill="#A9B8CC"></rect><rect x="65.5" y="141.8" width="16.0" height="38.8" fill="#A9B8CC"></rect><rect x="93.0" y="122.4" width="16.0" height="58.2" fill="#A9B8CC"></rect><rect x="120.5" y="132.1" width="16.0" height="48.5" fill="#A9B8CC"></rect><rect x="148.0" y="102.9" width="16.0" height="77.6" fill="#A9B8CC"></rect><rect x="175.5" y="73.8" width="16.0" height="106.8" fill="#A9B8CC"></rect><rect x="203.0" y="132.1" width="16.0" height="48.5" fill="#A9B8CC"></rect><rect x="230.5" y="180.6" width="16.0" height="9.7" fill="#A9B8CC"></rect><rect x="258.0" y="161.2" width="16.0" height="19.4" fill="#A9B8CC"></rect><rect x="285.5" y="141.8" width="16.0" height="38.8" fill="#A9B8CC"></rect><rect x="313.0" y="44.7" width="16.0" height="135.9" fill="#A9B8CC"></rect><rect x="340.5" y="170.9" width="16.0" height="9.7" fill="#A9B8CC"></rect><rect x="368.0" y="180.6" width="16.0" height="9.7" fill="#A9B8CC"></rect><polyline fill="none" stroke="#B91C1C" stroke-width="2.5" points="46.0,151.5 73.5,170.9 101.0,132.1 128.5,132.1 156.0,161.2 183.5,132.1 211.0,102.9 238.5,161.2 266.0,132.1 293.5,151.5 321.0,132.1 348.5,141.8 376.0,141.8"></polyline><circle cx="46.0" cy="151.5" r="3" fill="#B91C1C"></circle><circle cx="73.5" cy="170.9" r="3" fill="#B91C1C"></circle><circle cx="101.0" cy="132.1" r="3" fill="#B91C1C"></circle><circle cx="128.5" cy="132.1" r="3" fill="#B91C1C"></circle><circle cx="156.0" cy="161.2" r="3" fill="#B91C1C"></circle><circle cx="183.5" cy="132.1" r="3" fill="#B91C1C"></circle><circle cx="211.0" cy="102.9" r="3" fill="#B91C1C"></circle><circle cx="238.5" cy="161.2" r="3" fill="#B91C1C"></circle><circle cx="266.0" cy="132.1" r="3" fill="#B91C1C"></circle><circle cx="293.5" cy="151.5" r="3" fill="#B91C1C"></circle><circle cx="321.0" cy="132.1" r="3" fill="#B91C1C"></circle><circle cx="348.5" cy="141.8" r="3" fill="#B91C1C"></circle><circle cx="376.0" cy="141.8" r="3" fill="#B91C1C"></circle></svg></figure><figure><figcaption>전년비 추이 (%)</figcaption><svg xmlns="http://www.w3.org/2000/svg" width="400" height="242" viewBox="0 0 400 242" role="img" aria-label="월별 전년비 추이" preserveAspectRatio="xMidYMid meet"><rect x="32.0" y="6.0" width="12.0" height="10.0" fill="#1B2A4A"></rect><text x="49.0" y="15.0" text-anchor="start" font-size="12" fill="#1A1714" font-weight="400" font-family="'Noto Serif KR','Apple SD Gothic Neo','Malgun Gothic',serif">최종수요</text><rect x="150.0" y="6.0" width="12.0" height="10.0" fill="#B91C1C"></rect><text x="167.0" y="15.0" text-anchor="start" font-size="12" fill="#1A1714" font-weight="400" font-family="'Noto Serif KR','Apple SD Gothic Neo','Malgun Gothic',serif">식품·에너지·유통 제외</text><line x1="30" y1="180.4" x2="392" y2="180.4" stroke="#E8E4DC" stroke-width="1"></line><text x="25.0" y="184.4" text-anchor="end" font-size="11" fill="#6B665E" font-weight="400" font-family="'JetBrains Mono',Menlo,Consolas,monospace">3</text><line x1="30" y1="141.1" x2="392" y2="141.1" stroke="#E8E4DC" stroke-width="1"></line><text x="25.0" y="145.1" text-anchor="end" font-size="11" fill="#6B665E" font-weight="400" font-family="'JetBrains Mono',Menlo,Consolas,monospace">4</text><line x1="30" y1="101.8" x2="392" y2="101.8" stroke="#E8E4DC" stroke-width="1"></line><text x="25.0" y="105.8" text-anchor="end" font-size="11" fill="#6B665E" font-weight="400" font-family="'JetBrains Mono',Menlo,Consolas,monospace">5</text><line x1="30" y1="62.5" x2="392" y2="62.5" stroke="#E8E4DC" stroke-width="1"></line><text x="25.0" y="66.5" text-anchor="end" font-size="11" fill="#6B665E" font-weight="400" font-family="'JetBrains Mono',Menlo,Consolas,monospace">6</text><text x="46.0" y="222.0" text-anchor="middle" font-size="11" fill="#6B665E" font-weight="400" font-family="'JetBrains Mono',Menlo,Consolas,monospace">11</text><text x="73.5" y="222.0" text-anchor="middle" font-size="11" fill="#6B665E" font-weight="400" font-family="'JetBrains Mono',Menlo,Consolas,monospace">12</text><text x="101.0" y="222.0" text-anchor="middle" font-size="11" fill="#6B665E" font-weight="400" font-family="'JetBrains Mono',Menlo,Consolas,monospace">1</text><text x="128.5" y="222.0" text-anchor="middle" font-size="11" fill="#6B665E" font-weight="400" font-family="'JetBrains Mono',Menlo,Consolas,monospace">2</text><text x="156.0" y="222.0" text-anchor="middle" font-size="11" fill="#6B665E" font-weight="400" font-family="'JetBrains Mono',Menlo,Consolas,monospace">3</text><text x="183.5" y="222.0" text-anchor="middle" font-size="11" fill="#6B665E" font-weight="400" font-family="'JetBrains Mono',Menlo,Consolas,monospace">4</text><text x="211.0" y="222.0" text-anchor="middle" font-size="11" fill="#6B665E" font-weight="400" font-family="'JetBrains Mono',Menlo,Consolas,monospace">5</text><text x="238.5" y="222.0" text-anchor="middle" font-size="11" fill="#6B665E" font-weight="400" font-family="'JetBrains Mono',Menlo,Consolas,monospace">6</text><text x="266.0" y="222.0" text-anchor="middle" font-size="11" fill="#6B665E" font-weight="400" font-family="'JetBrains Mono',Menlo,Consolas,monospace">7</text><text x="293.5" y="222.0" text-anchor="middle" font-size="11" fill="#6B665E" font-weight="400" font-family="'JetBrains Mono',Menlo,Consolas,monospace">8</text><text x="321.0" y="222.0" text-anchor="middle" font-size="11" fill="#6B665E" font-weight="400" font-family="'JetBrains Mono',Menlo,Consolas,monospace">9</text><text x="348.5" y="222.0" text-anchor="middle" font-size="11" fill="#6B665E" font-weight="400" font-family="'JetBrains Mono',Menlo,Consolas,monospace">10</text><text x="376.0" y="222.0" text-anchor="middle" font-size="11" fill="#6B665E" font-weight="400" font-family="'JetBrains Mono',Menlo,Consolas,monospace">11</text><text x="46.0" y="237.0" text-anchor="middle" font-size="10" fill="#6B665E" font-weight="400" font-family="'JetBrains Mono',Menlo,Consolas,monospace">2025</text><text x="101.0" y="237.0" text-anchor="middle" font-size="10" fill="#6B665E" font-weight="400" font-family="'JetBrains Mono',Menlo,Consolas,monospace">2026</text><polyline fill="none" stroke="#1B2A4A" stroke-width="2.5" points="46.0,176.4 73.5,176.4 101.0,176.4 128.5,164.6 156.0,129.3 183.5,74.3 211.0,66.4 238.5,78.2 266.0,105.7 293.5,82.1 321.0,50.7 348.5,50.7 376.0,74.3"></polyline><circle cx="46.0" cy="176.4" r="3" fill="#1B2A4A"></circle><circle cx="73.5" cy="176.4" r="3" fill="#1B2A4A"></circle><circle cx="101.0" cy="176.4" r="3" fill="#1B2A4A"></circle><circle cx="128.5" cy="164.6" r="3" fill="#1B2A4A"></circle><circle cx="156.0" cy="129.3" r="3" fill="#1B2A4A"></circle><circle cx="183.5" cy="74.3" r="3" fill="#1B2A4A"></circle><circle cx="211.0" cy="66.4" r="3" fill="#1B2A4A"></circle><circle cx="238.5" cy="78.2" r="3" fill="#1B2A4A"></circle><circle cx="266.0" cy="105.7" r="3" fill="#1B2A4A"></circle><circle cx="293.5" cy="82.1" r="3" fill="#1B2A4A"></circle><circle cx="321.0" cy="50.7" r="3" fill="#1B2A4A"></circle><circle cx="348.5" cy="50.7" r="3" fill="#1B2A4A"></circle><circle cx="376.0" cy="74.3" r="3" fill="#1B2A4A"></circle><polyline fill="none" stroke="#B91C1C" stroke-width="2.5" points="46.0,156.8 73.5,164.6 101.0,160.7 128.5,160.7 156.0,156.8 183.5,125.4 211.0,101.8 238.5,97.9 266.0,105.7 293.5,109.6 321.0,97.9 348.5,109.6 376.0,105.7"></polyline><circle cx="46.0" cy="156.8" r="3" fill="#B91C1C"></circle><circle cx="73.5" cy="164.6" r="3" fill="#B91C1C"></circle><circle cx="101.0" cy="160.7" r="3" fill="#B91C1C"></circle><circle cx="128.5" cy="160.7" r="3" fill="#B91C1C"></circle><circle cx="156.0" cy="156.8" r="3" fill="#B91C1C"></circle><circle cx="183.5" cy="125.4" r="3" fill="#B91C1C"></circle><circle cx="211.0" cy="101.8" r="3" fill="#B91C1C"></circle><circle cx="238.5" cy="97.9" r="3" fill="#B91C1C"></circle><circle cx="266.0" cy="105.7" r="3" fill="#B91C1C"></circle><circle cx="293.5" cy="109.6" r="3" fill="#B91C1C"></circle><circle cx="321.0" cy="97.9" r="3" fill="#B91C1C"></circle><circle cx="348.5" cy="109.6" r="3" fill="#B91C1C"></circle><circle cx="376.0" cy="105.7" r="3" fill="#B91C1C"></circle><text x="376.0" y="92.3" text-anchor="middle" font-size="12" fill="#1B2A4A" font-weight="700" font-family="'JetBrains Mono',Menlo,Consolas,monospace">5.7</text><text x="376.0" y="123.7" text-anchor="middle" font-size="12" fill="#B91C1C" font-weight="700" font-family="'JetBrains Mono',Menlo,Consolas,monospace">4.9</text></svg></figure></div>
+<div class="tw"><table class=""><thead><tr><th>항목</th><th>9월</th><th>10월</th><th>11월</th><th>전년비</th></tr></thead><tbody><tr><td>최종수요</td><td class="num" style="color:#B91C1C">+1.4</td><td class="num" style="color:#B91C1C">+0.1</td><td class="num b" style="color:#047857">−0.1</td><td class="num b" style="color:#B91C1C">+5.7</td></tr><tr><td>식품·에너지 제외</td><td class="num" style="color:#B91C1C">+0.8</td><td class="num" style="color:#6B665E">0.0</td><td class="num b" style="color:#B91C1C">+0.4</td><td class="num b" style="color:#B91C1C">+4.9</td></tr><tr><td>식품·에너지·유통 제외</td><td class="num" style="color:#B91C1C">+0.5</td><td class="num" style="color:#B91C1C">+0.4</td><td class="num b" style="color:#B91C1C">+0.4</td><td class="num b" style="color:#B91C1C">+4.9</td></tr><tr><td>상품</td><td class="num" style="color:#B91C1C">+2.5</td><td class="num" style="color:#B91C1C">+0.6</td><td class="num b" style="color:#047857">−1.4</td><td class="num b" style="color:#B91C1C">+7.9</td></tr><tr><td>서비스</td><td class="num" style="color:#B91C1C">+1.0</td><td class="num" style="color:#047857">−0.2</td><td class="num b" style="color:#B91C1C">+0.5</td><td class="num b" style="color:#B91C1C">+4.8</td></tr><tr><td>유통 마진</td><td class="num" style="color:#B91C1C">+2.1</td><td class="num" style="color:#047857">−1.3</td><td class="num b" style="color:#B91C1C">+0.8</td><td class="num b" style="color:#B91C1C">+5.1</td></tr><tr><td>운송·창고</td><td class="num" style="color:#B91C1C">+3.4</td><td class="num" style="color:#B91C1C">+1.3</td><td class="num b" style="color:#B91C1C">+0.9</td><td class="num b" style="color:#B91C1C">+17.5</td></tr><tr><td>기타 서비스</td><td class="num" style="color:#B91C1C">+0.2</td><td class="num" style="color:#B91C1C">+0.1</td><td class="num b" style="color:#B91C1C">+0.3</td><td class="num b" style="color:#B91C1C">+3.2</td></tr></tbody></table></div><p class="fn">단위 %. 7~10월 수치는 수정치다.</p>
+<ul><li><b>근원 서프라이즈는 절반만 유효하다.</b> 식품·에너지 제외 지표의 11월 전월비는 예상을 웃돌았지만 10월이 최초 0.3%에서 0.0%로 낮아졌다. 두 달을 합치면 약 0.4% 상승에 그친다.</li></ul></section><section><h2><i>⑤</i>부문별 변동</h2><div class="g2"><figure><figcaption>11월 최종수요 부문별 전월비 (%)</figcaption><svg xmlns="http://www.w3.org/2000/svg" width="400" height="228" viewBox="0 0 400 228" role="img" aria-label="최종수요 부문별 전월비" preserveAspectRatio="xMidYMid meet"><line x1="314.44897959183675" y1="4.0" x2="314.44897959183675" y2="224.0" stroke="#8A857B" stroke-width="1"></line><text x="110.0" y="22.0" text-anchor="end" font-size="12" fill="#1A1714" font-weight="400" font-family="'Noto Serif KR','Apple SD Gothic Neo','Malgun Gothic',serif">상품 전체</text><rect x="281.6" y="10.0" width="32.9" height="16.0" fill="#047857"></rect><text x="276.6" y="23.0" text-anchor="end" font-size="12" fill="#047857" font-weight="700" font-family="'JetBrains Mono',Menlo,Consolas,monospace">−1.4</text><text x="110.0" y="49.0" text-anchor="end" font-size="12" fill="#1A1714" font-weight="400" font-family="'Noto Serif KR','Apple SD Gothic Neo','Malgun Gothic',serif">식품</text><rect x="295.7" y="37.0" width="18.8" height="16.0" fill="#047857"></rect><text x="290.7" y="50.0" text-anchor="end" font-size="12" fill="#047857" font-weight="700" font-family="'JetBrains Mono',Menlo,Consolas,monospace">−0.8</text><text x="110.0" y="76.0" text-anchor="end" font-size="12" fill="#1A1714" font-weight="400" font-family="'Noto Serif KR','Apple SD Gothic Neo','Malgun Gothic',serif">에너지</text><rect x="154.9" y="64.0" width="159.6" height="16.0" fill="#047857"></rect><text x="149.9" y="77.0" text-anchor="end" font-size="12" fill="#047857" font-weight="700" font-family="'JetBrains Mono',Menlo,Consolas,monospace">−6.8</text><text x="110.0" y="103.0" text-anchor="end" font-size="12" fill="#1A1714" font-weight="400" font-family="'Noto Serif KR','Apple SD Gothic Neo','Malgun Gothic',serif">근원 상품</text><rect x="314.4" y="91.0" width="9.4" height="16.0" fill="#B91C1C"></rect><text x="328.8" y="104.0" text-anchor="start" font-size="12" fill="#B91C1C" font-weight="700" font-family="'JetBrains Mono',Menlo,Consolas,monospace">+0.4</text><text x="110.0" y="130.0" text-anchor="end" font-size="12" fill="#1A1714" font-weight="400" font-family="'Noto Serif KR','Apple SD Gothic Neo','Malgun Gothic',serif">서비스 전체</text><rect x="314.4" y="118.0" width="11.7" height="16.0" fill="#B91C1C"></rect><text x="331.2" y="131.0" text-anchor="start" font-size="12" fill="#B91C1C" font-weight="700" font-family="'JetBrains Mono',Menlo,Consolas,monospace">+0.5</text><text x="110.0" y="157.0" text-anchor="end" font-size="12" fill="#1A1714" font-weight="400" font-family="'Noto Serif KR','Apple SD Gothic Neo','Malgun Gothic',serif">유통 마진</text><rect x="314.4" y="145.0" width="18.8" height="16.0" fill="#B91C1C"></rect><text x="338.2" y="158.0" text-anchor="start" font-size="12" fill="#B91C1C" font-weight="700" font-family="'JetBrains Mono',Menlo,Consolas,monospace">+0.8</text><text x="110.0" y="184.0" text-anchor="end" font-size="12" fill="#1A1714" font-weight="400" font-family="'Noto Serif KR','Apple SD Gothic Neo','Malgun Gothic',serif">운송·창고</text><rect x="314.4" y="172.0" width="21.1" height="16.0" fill="#B91C1C"></rect><text x="340.6" y="185.0" text-anchor="start" font-size="12" fill="#B91C1C" font-weight="700" font-family="'JetBrains Mono',Menlo,Consolas,monospace">+0.9</text><text x="110.0" y="211.0" text-anchor="end" font-size="12" fill="#1A1714" font-weight="400" font-family="'Noto Serif KR','Apple SD Gothic Neo','Malgun Gothic',serif">기타 서비스</text><rect x="314.4" y="199.0" width="7.0" height="16.0" fill="#B91C1C"></rect><text x="326.5" y="212.0" text-anchor="start" font-size="12" fill="#B91C1C" font-weight="700" font-family="'JetBrains Mono',Menlo,Consolas,monospace">+0.3</text></svg></figure><div><ul>
+<li><b>헤드라인 하락은 휘발유 때문이다.</b> 휘발유가 15.6% 내려 상품 하락의 80% 이상을 설명한다.</li>
+<li><b>서비스 상승은 연료 마진이 부풀렸다.</b> 상승분의 40% 이상이 연료 소매 마진(+27.4%)에서 나왔다. PCE 추정에 쓰는 핵심 항목이 아니다.</li>
+<li><b>숙박 하락도 PCE에 바로 넣으면 안 된다.</b> 전월비 −2.3%, 전년비 +2.6%지만 PCE 숙박에는 주로 CPI를 쓴다.</li></ul></div></div></section><section><h2><i>⑥</i>앞으로 볼 위험</h2><div class="g3"><div class="card"><h3>IT 하드웨어 원가</h3><p>전자부품이 전월비 12.3%, 전년비 47.8% 올랐다. 컴퓨터도 6.3%, 29.4% 상승했다. 소비자가격에 전가되면 근원 상품 물가를 자극할 수 있다.</p></div><div class="card"><h3>중간수요 서비스</h3><p>전월비 1.0%, 전년비 7.5% 올랐다. 전년비는 2022년 5월 이후 최고다. 기업 비용 압력은 아직 식지 않았다.</p></div><div class="card"><h3>에너지와 항공료</h3><p>원유는 13.0% 내렸지만 항공유는 0.6% 하락에 그쳤다. 항공유 전년비가 96.5%라 항공료가 빨리 꺾인다고 보기는 어렵다.</p></div></div></section><section><h2><i>⑦</i>결론</h2><ol><li>11월 PPI는 근원 숫자보다 PCE 세부 내용이 온건하다.</li><li>상방 요인은 사실상 항공료에 집중돼 있다. 의료 압력은 작았고 포트폴리오 운용은 보합권이었다.</li><li>근원 PCE는 전월비 0.2% 안팎에 소폭 상방으로 본다. 10월치 하향 수정 가능성도 함께 봐야 한다.</li><li>다음 PPI(12월분)는 2027년 1월 14일에 나온다. 항공료의 추가 상승과 IT 원가 전가가 확인 대상이다.</li></ol></section>
+</main><footer><b>TNBfolio</b><p>PCE 기여도와 방향 판단은 TNBfolio의 해석이다. 투자 권유가 아니다.</p></footer><script>function downloadReport(){var h='<!doctype html>\n'+document.documentElement.outerHTML;var u=URL.createObjectURL(new Blob([h],{type:'text/html;charset=utf-8'}));var a=document.createElement('a');a.href=u;a.download='TNBfolio_US_PPI_2026-11.html';document.body.appendChild(a);a.click();a.remove();setTimeout(function(){URL.revokeObjectURL(u)},4000)}
+(function(){var k='tnbfolio_auto_dl',c=document.getElementById('auto'),on=true;try{on=localStorage.getItem(k)!=='off'}catch(e){}c.checked=on;c.addEventListener('change',function(){try{localStorage.setItem(k,c.checked?'on':'off')}catch(e){}});document.getElementById('dl').addEventListener('click',downloadReport);})();</script></body></html>
