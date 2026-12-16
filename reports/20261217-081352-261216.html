@@ -1,0 +1,1363 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TNBfolio 해외 뉴스 대시보드 · 2026.12.16</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=DM+Serif+Display&family=Noto+Sans+KR:wght@400;500;700&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --bg: #F7F6F2;
+    --card: #FFFFFF;
+    --sub: #F0EEE9;
+    --border: #E5E3DC;
+    --text: #1A1A18;
+    --muted: #6B6B67;
+    --faint: #ABABAB;
+
+    --mat-fg: #9A6E00; --mat-bg: #FFF3D0;
+    --ind-fg: #0B7A55; --ind-bg: #E1F5EE;
+    --uti-fg: #3B6D11; --uti-bg: #EAF3DF;
+    --tech-fg: #185FA5; --tech-bg: #E6F1FB;
+    --con-fg: #993556; --con-bg: #FCE8EE;
+    --fin-fg: #9A6E00; --fin-bg: #FFF3D0;
+    --ene-fg: #B85800; --ene-bg: #FFEED9;
+    --pol-fg: #3C3489; --pol-bg: #EEEDFE;
+    --com-fg: #3C3489; --com-bg: #EEEDFE;
+    --hlth-fg: #C93232; --hlth-bg: #FAECEC;
+    --mac-fg: #5F5E5A; --mac-bg: #ECEBE9;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  body {
+    font-family: 'DM Sans', 'Noto Sans KR', -apple-system, BlinkMacSystemFont, sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    line-height: 1.55;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  .header {
+    background: #1A1A18;
+    color: #FFFFFF;
+    padding: 28px 24px;
+  }
+  .header-inner {
+    max-width: 1380px;
+    margin: 0 auto;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+  .eyebrow {
+    font-size: 12px;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: #ABABAB;
+    margin-bottom: 6px;
+    font-weight: 500;
+  }
+  .header h1 {
+    font-family: 'DM Serif Display', 'Noto Sans KR', serif;
+    font-size: 30px;
+    font-weight: 400;
+    letter-spacing: -0.02em;
+    margin-bottom: 6px;
+  }
+  .meta {
+    font-size: 13px;
+    color: #C7C5BD;
+  }
+  .btn-download {
+    background: #FFFFFF;
+    color: #1A1A18;
+    border: none;
+    border-radius: 8px;
+    padding: 10px 16px;
+    font-size: 13px;
+    font-weight: 700;
+    cursor: pointer;
+    font-family: inherit;
+    transition: opacity 0.15s ease;
+  }
+  .btn-download:hover { opacity: 0.88; }
+
+  .container {
+    max-width: 1380px;
+    margin: 0 auto;
+    padding: 20px 24px 60px;
+  }
+
+  .kpi-strip {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 14px;
+    margin-bottom: 22px;
+  }
+  .kpi-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 16px 18px;
+  }
+  .kpi-label {
+    font-size: 12px;
+    color: var(--muted);
+    margin-bottom: 6px;
+    font-weight: 500;
+  }
+  .kpi-value {
+    font-size: 24px;
+    font-weight: 700;
+    color: var(--text);
+    line-height: 1.2;
+  }
+  .kpi-sub {
+    font-size: 12px;
+    color: var(--muted);
+    margin-top: 4px;
+  }
+
+  .mobile-filter-bar {
+    display: none;
+    overflow-x: auto;
+    gap: 8px;
+    padding: 4px 0 14px;
+    margin-bottom: 8px;
+    -webkit-overflow-scrolling: touch;
+    scrollbar-width: none;
+  }
+  .mobile-filter-bar::-webkit-scrollbar { display: none; }
+  .mob-btn {
+    flex: 0 0 auto;
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    padding: 7px 14px;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--text);
+    cursor: pointer;
+    font-family: inherit;
+    white-space: nowrap;
+  }
+  .mob-btn.active {
+    background: var(--text);
+    color: #FFFFFF;
+    border-color: var(--text);
+  }
+
+  .main-layout {
+    display: grid;
+    grid-template-columns: 260px 1fr;
+    gap: 24px;
+    align-items: start;
+  }
+
+  .sidebar {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 16px;
+    position: sticky;
+    top: 20px;
+  }
+  .sidebar-title {
+    font-size: 11px;
+    font-weight: 700;
+    text-transform: uppercase;
+    letter-spacing: 0.08em;
+    color: var(--muted);
+    margin-bottom: 10px;
+    padding: 0 6px;
+  }
+  .filter-btn {
+    width: 100%;
+    background: transparent;
+    border: none;
+    border-radius: 8px;
+    padding: 8px 10px;
+    margin-bottom: 4px;
+    cursor: pointer;
+    text-align: left;
+    font-family: inherit;
+    color: var(--text);
+    transition: background 0.15s ease;
+  }
+  .filter-btn:hover { background: var(--sub); }
+  .filter-btn.active { background: var(--text); color: #FFFFFF; }
+  .filter-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    font-size: 13px;
+    font-weight: 500;
+    margin-bottom: 4px;
+  }
+  .filter-row-only { margin-bottom: 0; }
+  .filter-count {
+    font-size: 12px;
+    color: var(--muted);
+    font-weight: 700;
+  }
+  .filter-btn.active .filter-count { color: #D8D6CE; }
+  .mini-bar-track {
+    width: 100%;
+    height: 4px;
+    background: var(--sub);
+    border-radius: 999px;
+    overflow: hidden;
+  }
+  .filter-btn.active .mini-bar-track { background: rgba(255,255,255,0.2); }
+  .mini-bar-fill {
+    height: 100%;
+    border-radius: 999px;
+  }
+
+  .charts-wrapper {
+    display: grid;
+    grid-template-columns: 1.35fr 1fr;
+    gap: 16px;
+    margin-bottom: 24px;
+  }
+  .chart-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 18px 20px;
+  }
+  .chart-title {
+    font-size: 14px;
+    font-weight: 700;
+    margin-bottom: 14px;
+    color: var(--text);
+  }
+  .bar-row {
+    display: grid;
+    grid-template-columns: 76px 1fr 64px;
+    align-items: center;
+    gap: 10px;
+    margin-bottom: 9px;
+    font-size: 12.5px;
+  }
+  .bar-row:last-child { margin-bottom: 0; }
+  .bar-label { color: var(--text); font-weight: 500; white-space: nowrap; }
+  .bar-track {
+    height: 10px;
+    background: var(--sub);
+    border-radius: 999px;
+    overflow: hidden;
+  }
+  .bar-fill { height: 100%; border-radius: 999px; }
+  .bar-val { text-align: right; color: var(--muted); font-size: 12px; font-weight: 500; }
+
+  .donut-wrap {
+    display: flex;
+    align-items: center;
+    gap: 18px;
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .donut-chart {
+    width: 170px;
+    height: 170px;
+    border-radius: 50%;
+    background: conic-gradient(
+      #185FA5 0% 47.69%,
+      #9A6E00 47.69% 63.08%,
+      #3C3489 63.08% 73.85%,
+      #0B7A55 73.85% 83.08%,
+      #5F5E5A 83.08% 90.77%,
+      #993556 90.77% 93.85%,
+      #C93232 93.85% 96.92%,
+      #C89B2B 96.92% 98.46%,
+      #6A5FC1 98.46% 100%
+    );
+    position: relative;
+    flex-shrink: 0;
+  }
+  .donut-hole {
+    position: absolute;
+    inset: 30px;
+    background: var(--card);
+    border-radius: 50%;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    text-align: center;
+  }
+  .donut-hole strong { font-size: 22px; line-height: 1.1; }
+  .donut-hole span { font-size: 11px; color: var(--muted); margin-top: 2px; }
+  .donut-legend {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 5px;
+    font-size: 12px;
+  }
+  .legend-item {
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    color: var(--text);
+  }
+  .legend-dot {
+    width: 9px;
+    height: 9px;
+    border-radius: 2px;
+    flex-shrink: 0;
+  }
+
+  .sector-section { margin-bottom: 30px; }
+  .sector-section.hidden { display: none; }
+  .sector-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 12px;
+    padding-bottom: 8px;
+    border-bottom: 1.5px solid var(--border);
+  }
+  .sector-title-wrap {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .sector-dot { width: 10px; height: 10px; border-radius: 50%; }
+  .sector-header h2 { font-size: 18px; font-weight: 700; }
+  .sector-count-pill {
+    font-size: 12px;
+    font-weight: 700;
+    padding: 3px 10px;
+    border-radius: 999px;
+  }
+
+  .card-grid {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 14px;
+  }
+  .news-card {
+    background: var(--card);
+    border: 1px solid var(--border);
+    border-left-width: 4px;
+    border-radius: 10px;
+    padding: 15px 16px;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .card-top {
+    display: flex;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .card-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 8px;
+    min-width: 0;
+  }
+  .card-num {
+    font-size: 12px;
+    font-weight: 700;
+    color: var(--faint);
+    padding-top: 2px;
+    flex-shrink: 0;
+  }
+  .card-title {
+    font-size: 14.5px;
+    font-weight: 700;
+    color: var(--text);
+    line-height: 1.4;
+  }
+  .badge {
+    font-size: 11px;
+    font-weight: 700;
+    padding: 3px 8px;
+    border-radius: 6px;
+    white-space: nowrap;
+    flex-shrink: 0;
+  }
+  .badge-ai { background: #E6F1FB; color: #185FA5; }
+  .badge-robot { background: #E1F5EE; color: #0B7A55; }
+  .badge-semi { background: #E6F1FB; color: #185FA5; }
+  .badge-risk { background: #FAECEC; color: #C93232; }
+  .badge-ipo { background: #FFF3D0; color: #9A6E00; }
+  .badge-deal { background: #E1F5EE; color: #0B7A55; }
+  .badge-energy { background: #EAF3DF; color: #3B6D11; }
+  .badge-geo { background: #FAECEC; color: #C93232; }
+  .badge-ev { background: #E1F5EE; color: #0B7A55; }
+  .badge-mat { background: var(--mat-bg); color: var(--mat-fg); }
+  .badge-ind { background: var(--ind-bg); color: var(--ind-fg); }
+  .badge-fin { background: var(--fin-bg); color: var(--fin-fg); }
+  .badge-con { background: var(--con-bg); color: var(--con-fg); }
+  .badge-com { background: var(--com-bg); color: var(--com-fg); }
+  .badge-hlth { background: var(--hlth-bg); color: var(--hlth-fg); }
+  .badge-pol { background: var(--pol-bg); color: var(--pol-fg); }
+  .badge-mac { background: var(--mac-bg); color: var(--mac-fg); }
+
+  .card-bullets {
+    padding-left: 16px;
+    font-size: 13px;
+    color: #353532;
+    line-height: 1.55;
+  }
+  .card-bullets li { margin-bottom: 4px; }
+  .card-bullets li:last-child { margin-bottom: 0; }
+
+  .card-footer {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding-top: 8px;
+    border-top: 1px solid var(--sub);
+    font-size: 12px;
+  }
+  .domain { color: var(--muted); font-weight: 500; }
+  .source-link {
+    color: var(--text);
+    text-decoration: none;
+    font-weight: 700;
+  }
+  .source-link:hover { text-decoration: underline; }
+
+  .s-mat { border-left-color: #9A6E00; }
+  .s-ind { border-left-color: #0B7A55; }
+  .s-tech { border-left-color: #185FA5; }
+  .s-con { border-left-color: #993556; }
+  .s-fin { border-left-color: #9A6E00; }
+  .s-com { border-left-color: #3C3489; }
+  .s-hlth { border-left-color: #C93232; }
+  .s-pol { border-left-color: #3C3489; }
+  .s-mac { border-left-color: #5F5E5A; }
+
+  .footer {
+    text-align: center;
+    font-size: 12px;
+    color: var(--muted);
+    padding: 24px 0 8px;
+  }
+
+  @media (max-width: 1120px) {
+    .card-grid { grid-template-columns: 1fr; }
+    .charts-wrapper { grid-template-columns: 1fr; }
+  }
+  @media (max-width: 768px) {
+    .header { padding: 20px 16px; }
+    .header h1 { font-size: 24px; }
+    .container { padding: 14px 14px 40px; }
+    .kpi-strip { grid-template-columns: repeat(2, 1fr); gap: 10px; }
+    .kpi-value { font-size: 20px; }
+    .mobile-filter-bar { display: flex; }
+    .main-layout { grid-template-columns: 1fr; gap: 12px; }
+    .sidebar { display: none; }
+  }
+</style>
+<style id="tnb-mobile">
+@media (max-width: 640px) {
+  html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+  html, body { margin: 0 !important; min-width: 0 !important;
+    max-width: 100% !important; overflow-x: hidden !important; }
+  body { width: auto !important; padding: 14px !important;
+    box-sizing: border-box !important; font-size: 16px !important; line-height: 1.65 !important; }
+  /* 넘침 방지 (자식이 화면 밖으로 못 나감) */
+  body * { max-width: 100% !important; box-sizing: border-box !important; }
+  /* 고정폭 컨테이너만 유동화 (이미 반응형인 flex/row 등은 건드리지 않음) */
+  [class*="container"], [class*="wrapper"], [class*="wrap"],
+  main, header, section, article, footer { width: auto !important; min-width: 0 !important; }
+  /* 다단 그리드 → 세로 스택 (그리드에 한함) */
+  [style*="grid-template-columns"], [class*="grid"] {
+    display: block !important; grid-template-columns: 1fr !important; }
+  /* 이미지/미디어 반응형 */
+  img, svg, canvas, video, iframe { max-width: 100% !important; height: auto !important; }
+  /* 넓은 표는 가로 스크롤 허용(찌그러짐 방지) */
+  table { display: block !important; width: 100% !important; overflow-x: auto !important;
+    -webkit-overflow-scrolling: touch; }
+}
+</style>
+</head>
+<body>
+
+<header class="header">
+  <div class="header-inner">
+    <div>
+      <div class="eyebrow">@TNBfolio · Global News Digest</div>
+      <h1>해외 뉴스 대시보드</h1>
+      <div class="meta">2026년 12월 16일 · 9개 섹터 · 총 65건</div>
+    </div>
+    <button type="button" class="btn-download" onclick="downloadDashboardHtml()">HTML 다운로드</button>
+  </div>
+</header>
+
+<div class="container">
+  <section class="kpi-strip">
+    <div class="kpi-card">
+      <div class="kpi-label">총 뉴스 건수</div>
+      <div class="kpi-value">65건</div>
+      <div class="kpi-sub">URL 기준 누락 없음</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">섹터 수</div>
+      <div class="kpi-value">9개</div>
+      <div class="kpi-sub">기초소재 ~ 매크로</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">최대 비중 섹터</div>
+      <div class="kpi-value">기술주</div>
+      <div class="kpi-sub">31건 · 전체의 47.7%</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">AI 핵심 키워드 언급</div>
+      <div class="kpi-value">45건</div>
+      <div class="kpi-sub">전체의 69.2% 비중</div>
+    </div>
+  </section>
+
+  <nav class="mobile-filter-bar" aria-label="모바일 섹터 필터">
+    <button type="button" class="mob-btn active" data-sector="ALL" onclick="filterSector('ALL')">전체 (65)</button>
+    <button type="button" class="mob-btn" data-sector="기초소재" onclick="filterSector('기초소재')">기초소재 (1)</button>
+    <button type="button" class="mob-btn" data-sector="산업재" onclick="filterSector('산업재')">산업재 (6)</button>
+    <button type="button" class="mob-btn" data-sector="기술주" onclick="filterSector('기술주')">기술주 (31)</button>
+    <button type="button" class="mob-btn" data-sector="경기소비재" onclick="filterSector('경기소비재')">경기소비재 (2)</button>
+    <button type="button" class="mob-btn" data-sector="금융" onclick="filterSector('금융')">금융 (10)</button>
+    <button type="button" class="mob-btn" data-sector="통신서비스" onclick="filterSector('통신서비스')">통신 서비스 (1)</button>
+    <button type="button" class="mob-btn" data-sector="헬스케어" onclick="filterSector('헬스케어')">헬스케어 (2)</button>
+    <button type="button" class="mob-btn" data-sector="정치" onclick="filterSector('정치')">정치 (7)</button>
+    <button type="button" class="mob-btn" data-sector="매크로" onclick="filterSector('매크로')">매크로 (5)</button>
+  </nav>
+
+  <div class="main-layout">
+    <aside class="sidebar">
+      <div class="sidebar-title">섹터 필터</div>
+      <button type="button" class="filter-btn active" data-sector="ALL" onclick="filterSector('ALL')">
+        <div class="filter-row filter-row-only"><span>전체 보기</span><span class="filter-count">65건</span></div>
+      </button>
+      <button type="button" class="filter-btn" data-sector="기초소재" onclick="filterSector('기초소재')">
+        <div class="filter-row"><span>기초소재</span><span class="filter-count">1</span></div>
+        <div class="mini-bar-track"><div class="mini-bar-fill" style="width:1.5%;background:#9A6E00;"></div></div>
+      </button>
+      <button type="button" class="filter-btn" data-sector="산업재" onclick="filterSector('산업재')">
+        <div class="filter-row"><span>산업재</span><span class="filter-count">6</span></div>
+        <div class="mini-bar-track"><div class="mini-bar-fill" style="width:9.2%;background:#0B7A55;"></div></div>
+      </button>
+      <button type="button" class="filter-btn" data-sector="기술주" onclick="filterSector('기술주')">
+        <div class="filter-row"><span>기술주</span><span class="filter-count">31</span></div>
+        <div class="mini-bar-track"><div class="mini-bar-fill" style="width:47.7%;background:#185FA5;"></div></div>
+      </button>
+      <button type="button" class="filter-btn" data-sector="경기소비재" onclick="filterSector('경기소비재')">
+        <div class="filter-row"><span>경기소비재</span><span class="filter-count">2</span></div>
+        <div class="mini-bar-track"><div class="mini-bar-fill" style="width:3.1%;background:#993556;"></div></div>
+      </button>
+      <button type="button" class="filter-btn" data-sector="금융" onclick="filterSector('금융')">
+        <div class="filter-row"><span>금융</span><span class="filter-count">10</span></div>
+        <div class="mini-bar-track"><div class="mini-bar-fill" style="width:15.4%;background:#9A6E00;"></div></div>
+      </button>
+      <button type="button" class="filter-btn" data-sector="통신서비스" onclick="filterSector('통신서비스')">
+        <div class="filter-row"><span>통신 서비스</span><span class="filter-count">1</span></div>
+        <div class="mini-bar-track"><div class="mini-bar-fill" style="width:1.5%;background:#3C3489;"></div></div>
+      </button>
+      <button type="button" class="filter-btn" data-sector="헬스케어" onclick="filterSector('헬스케어')">
+        <div class="filter-row"><span>헬스케어</span><span class="filter-count">2</span></div>
+        <div class="mini-bar-track"><div class="mini-bar-fill" style="width:3.1%;background:#C93232;"></div></div>
+      </button>
+      <button type="button" class="filter-btn" data-sector="정치" onclick="filterSector('정치')">
+        <div class="filter-row"><span>정치</span><span class="filter-count">7</span></div>
+        <div class="mini-bar-track"><div class="mini-bar-fill" style="width:10.8%;background:#3C3489;"></div></div>
+      </button>
+      <button type="button" class="filter-btn" data-sector="매크로" onclick="filterSector('매크로')">
+        <div class="filter-row"><span>매크로</span><span class="filter-count">5</span></div>
+        <div class="mini-bar-track"><div class="mini-bar-fill" style="width:7.7%;background:#5F5E5A;"></div></div>
+      </button>
+    </aside>
+
+    <main>
+      <section id="charts-wrapper" class="charts-wrapper">
+        <div class="chart-card">
+          <div class="chart-title">섹터별 뉴스 분포 (건수 · 비중)</div>
+          <div class="bar-row"><span class="bar-label">기술주</span><div class="bar-track"><div class="bar-fill" style="width:47.7%;background:#185FA5;"></div></div><span class="bar-val">31 · 47.7%</span></div>
+          <div class="bar-row"><span class="bar-label">금융</span><div class="bar-track"><div class="bar-fill" style="width:15.4%;background:#9A6E00;"></div></div><span class="bar-val">10 · 15.4%</span></div>
+          <div class="bar-row"><span class="bar-label">정치</span><div class="bar-track"><div class="bar-fill" style="width:10.8%;background:#3C3489;"></div></div><span class="bar-val">7 · 10.8%</span></div>
+          <div class="bar-row"><span class="bar-label">산업재</span><div class="bar-track"><div class="bar-fill" style="width:9.2%;background:#0B7A55;"></div></div><span class="bar-val">6 · 9.2%</span></div>
+          <div class="bar-row"><span class="bar-label">매크로</span><div class="bar-track"><div class="bar-fill" style="width:7.7%;background:#5F5E5A;"></div></div><span class="bar-val">5 · 7.7%</span></div>
+          <div class="bar-row"><span class="bar-label">경기소비재</span><div class="bar-track"><div class="bar-fill" style="width:3.1%;background:#993556;"></div></div><span class="bar-val">2 · 3.1%</span></div>
+          <div class="bar-row"><span class="bar-label">헬스케어</span><div class="bar-track"><div class="bar-fill" style="width:3.1%;background:#C93232;"></div></div><span class="bar-val">2 · 3.1%</span></div>
+          <div class="bar-row"><span class="bar-label">기초소재</span><div class="bar-track"><div class="bar-fill" style="width:1.5%;background:#C89B2B;"></div></div><span class="bar-val">1 · 1.5%</span></div>
+          <div class="bar-row"><span class="bar-label">통신 서비스</span><div class="bar-track"><div class="bar-fill" style="width:1.5%;background:#6A5FC1;"></div></div><span class="bar-val">1 · 1.5%</span></div>
+        </div>
+        <div class="chart-card">
+          <div class="chart-title">섹터 점유율 도넛 차트</div>
+          <div class="donut-wrap">
+            <div class="donut-chart">
+              <div class="donut-hole">
+                <strong>65</strong>
+                <span>총 뉴스</span>
+              </div>
+            </div>
+            <div class="donut-legend">
+              <div class="legend-item"><span class="legend-dot" style="background:#185FA5;"></span>기술주 47.7%</div>
+              <div class="legend-item"><span class="legend-dot" style="background:#9A6E00;"></span>금융 15.4%</div>
+              <div class="legend-item"><span class="legend-dot" style="background:#3C3489;"></span>정치 10.8%</div>
+              <div class="legend-item"><span class="legend-dot" style="background:#0B7A55;"></span>산업재 9.2%</div>
+              <div class="legend-item"><span class="legend-dot" style="background:#5F5E5A;"></span>매크로 7.7%</div>
+              <div class="legend-item"><span class="legend-dot" style="background:#993556;"></span>경기소비재 3.1%</div>
+              <div class="legend-item"><span class="legend-dot" style="background:#C93232;"></span>헬스케어 3.1%</div>
+              <div class="legend-item"><span class="legend-dot" style="background:#C89B2B;"></span>기초소재 1.5%</div>
+              <div class="legend-item"><span class="legend-dot" style="background:#6A5FC1;"></span>통신 서비스 1.5%</div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- 기초소재 -->
+      <section id="sector-기초소재" class="sector-section">
+        <div class="sector-header">
+          <div class="sector-title-wrap"><span class="sector-dot" style="background:#9A6E00;"></span><h2>기초소재</h2></div>
+          <span class="sector-count-pill" style="background:#FFF3D0;color:#9A6E00;">1건</span>
+        </div>
+        <div class="card-grid">
+          <article class="news-card s-mat">
+            <div>
+              <div class="card-top">
+                <div class="card-head"><span class="card-num">01</span><h3 class="card-title">Goldman Sachs, 철강 가격 반등 기대에 Cleveland-Cliffs 투자의견 상향</h3></div>
+                <span class="badge badge-mat">기초소재</span>
+              </div>
+              <ul class="card-bullets">
+                <li>Goldman Sachs의 Nick Cash 애널리스트는 Cleveland-Cliffs의 투자의견을 Hold에서 Buy로 올리고 목표주가를 13달러에서 16달러로 상향했다.</li>
+                <li>기준 철강 가격이 1년 전 톤당 약 900달러에서 최근 약 1,500달러로 상승한 점이 주요 배경으로 작용했다.</li>
+                <li>Cleveland-Cliffs의 EBITDA는 2026년 17억달러에서 2027년 약 35억달러로 확대될 전망이다.</li>
+              </ul>
+            </div>
+            <div class="card-footer"><span class="domain">barrons.com</span><a class="source-link" href="https://www.barrons.com/articles/cleveland-cliffs-goldman-buy-steel-037876e5" target="_blank" rel="noopener noreferrer">원문 →</a></div>
+          </article>
+        </div>
+      </section>
+
+      <!-- 산업재 -->
+      <section id="sector-산업재" class="sector-section">
+        <div class="sector-header">
+          <div class="sector-title-wrap"><span class="sector-dot" style="background:#0B7A55;"></span><h2>산업재</h2></div>
+          <span class="sector-count-pill" style="background:#E1F5EE;color:#0B7A55;">6건</span>
+        </div>
+        <div class="card-grid">
+          <article class="news-card s-ind">
+            <div>
+              <div class="card-top">
+                <div class="card-head"><span class="card-num">01</span><h3 class="card-title">SpaceX, Broadcom과 자체 AI 칩 공동 개발 추진</h3></div>
+                <span class="badge badge-ai">AI</span>
+              </div>
+              <ul class="card-bullets">
+                <li>Reuters에 따르면 SpaceX는 Broadcom과 협력해 자체 AI 칩을 개발하고 있다.</li>
+                <li>Elon Musk가 이끄는 SpaceX는 이르면 2028년 중반부터 해당 칩을 생산할 계획이며 Nvidia 의존도를 낮추려는 행보로 풀이된다.</li>
+                <li>다만 소식통들은 칩 설계가 2029년까지 제조 단계에 도달하지 못할 가능성도 있다고 전했다.</li>
+              </ul>
+            </div>
+            <div class="card-footer"><span class="domain">bloomberg.com</span><a class="source-link" href="https://www.bloomberg.com/news/articles/2026-12-16/spacex-developing-an-in-house-ai-chip-with-broadcom-reuters-mxqn24wi" target="_blank" rel="noopener noreferrer">원문 →</a></div>
+          </article>
+
+          <article class="news-card s-ind">
+            <div>
+              <div class="card-top">
+                <div class="card-head"><span class="card-num">02</span><h3 class="card-title">Asia Metal Industries, 태국 CCL 고객사 대응 위해 2억 대만달러 투자</h3></div>
+                <span class="badge badge-deal">투자/계약</span>
+              </div>
+              <ul class="card-bullets">
+                <li>동박적층판(CCL) 설비 제조사 Asia Metal Industries는 태국 촌부리 산업단지 내 토지와 공장 매입에 최대 2억 대만달러 투자를 승인했다.</li>
+                <li>Elite Material과 Doosan 등의 선주문에 힘입어 향후 3년 치 생산능력이 이미 예약됐으며 2027~2028년 고성장기가 예상된다.</li>
+                <li>2026년 3분기 말 기준 계약부채는 전년 동기 대비 약 258% 급증한 52.2억 대만달러이며 수주잔고는 150억 대만달러를 웃돈다.</li>
+              </ul>
+            </div>
+            <div class="card-footer"><span class="domain">digitimes.com</span><a class="source-link" href="https://www.digitimes.com/news/a20261216PD200/asia-ccl-pcb-investment-bangkok.html" target="_blank" rel="noopener noreferrer">원문 →</a></div>
+          </article>
+
+          <article class="news-card s-ind">
+            <div>
+              <div class="card-top">
+                <div class="card-head"><span class="card-num">03</span><h3 class="card-title">Dai Nippon Printing, 로봇 스타트업 ATOM과 휴머노이드 공동 개발 MOU 체결</h3></div>
+                <span class="badge badge-robot">로봇</span>
+              </div>
+              <ul class="card-bullets">
+                <li>Dai Nippon Printing(DNP)은 도쿄 기반 휴머노이드 로봇 스타트업 ATOM과 일본산 휴머노이드 공동 개발·제조·배치 MOU를 체결했다.</li>
+                <li>양사는 피지컬 AI(Brain), 로봇 외장·촉각 필름 등 부품(Body), 기기 인증 및 암호화 보안(Trust) 등 3대 핵심 과제를 공동 추진한다.</li>
+                <li>공동 개발된 로봇은 이바라키현 쓰쿠바의 FIO Lab 등 DNP 자체 사업장에서 안전성과 경제성을 먼저 검증할 예정이다.</li>
+              </ul>
+            </div>
+            <div class="card-footer"><span class="domain">digitimes.com</span><a class="source-link" href="https://www.digitimes.com/news/a20261216PR201/dai-nippon-printing-startup-robot-materials-security.html" target="_blank" rel="noopener noreferrer">원문 →</a></div>
+          </article>
+
+          <article class="news-card s-ind">
+            <div>
+              <div class="card-top">
+                <div class="card-head"><span class="card-num">04</span><h3 class="card-title">Nidec, 회계감사 의견 거절 재발로 상장폐지 위험 확대</h3></div>
+                <span class="badge badge-risk">경고/리스크</span>
+              </div>
+              <ul class="card-bullets">
+                <li>일본 전기모터 제조사 Nidec는 2027회계연도 상반기 재무제표에 대해 감사인 PwC의 검토 결론을 또다시 받지 못했다.</li>
+                <li>Kaida Michio CEO는 2월 말까지 감사를 마치는 것이 목표이나 도쿄증권거래소 특별주의종목 해제 기준에 미달할 수 있다고 밝혔다.</li>
+                <li>행동주의 펀드 Oasis Management는 창업자 Nagamori Shigenobu 등 전직 경영진 3명을 상대로 약 27억 달러 손해배상 소송을 제기했다.</li>
+              </ul>
+            </div>
+            <div class="card-footer"><span class="domain">bloomberg.com</span><a class="source-link" href="https://www.bloomberg.com/news/articles/2026-12-16/nidec-auditor-withholds-opinion-on-half-year-earnings-results" target="_blank" rel="noopener noreferrer">원문 →</a></div>
+          </article>
+
+          <article class="news-card s-ind">
+            <div>
+              <div class="card-top">
+                <div class="card-head"><span class="card-num">05</span><h3 class="card-title">미 민주당, 우크라이나 Starlink 조사 완료까지 SpaceX 연방 자금 동결 법안 발의</h3></div>
+                <span class="badge badge-geo">지정학/안보</span>
+              </div>
+              <ul class="card-bullets">
+                <li>민주당 의원들은 우크라이나 내 Starlink 및 Starshield 제한 조사가 끝날 때까지 SpaceX의 신규 정부 자금과 발사 면허를 동결하는 법안을 발의했다.</li>
+                <li>법안이 제정되면 FAA·FCC의 신규 면허 발급이 중단되고 NASA도 예외 사유를 제외하면 신규 계약을 맺을 수 없다.</li>
+                <li>우크라이나 당국은 사전 경고 없는 서비스 제한으로 방어 드론 연결이 끊겨 러시아 공습 요격에 차질을 빚었다고 밝혔다.</li>
+              </ul>
+            </div>
+            <div class="card-footer"><span class="domain">cnbc.com</span><a class="source-link" href="https://www.cnbc.com/2026/12/16/dems-bill-would-pause-spacex-federal-funds-until-starlink-probes-done.html" target="_blank" rel="noopener noreferrer">원문 →</a></div>
+          </article>
+
+          <article class="news-card s-ind">
+            <div>
+              <div class="card-top">
+                <div class="card-head"><span class="card-num">06</span><h3 class="card-title">Tesla, 차세대 반도체 변압기 Powercore 공개하며 데이터센터·ESS 시장 공략</h3></div>
+                <span class="badge badge-ai">AI</span>
+              </div>
+              <ul class="card-bullets">
+                <li>Tesla가 변압기·인버터·차단기를 통합한 고체변압기(SST) Powercore를 공개했으며 2027년 첫 가동에 들어간다.</li>
+                <li>Powercore는 최대 9MVA/7.4MW 정격과 98.86% 효율을 갖췄으며 Nvidia와 협력해 800Vdc AI 데이터센터도 지원한다.</li>
+                <li>Heron Power, Envision, Delta 등 경쟁사들도 1MW 이상 고전력 AI 랙 대응을 위한 SST 상용화 경쟁에 본격 진입했다.</li>
+              </ul>
+            </div>
+            <div class="card-footer"><span class="domain">energy-storage.news</span><a class="source-link" href="https://www.energy-storage.news/teslas-solid-state-transformer-got-everybodys-attention-how-does-it-compare-to-other-ssts/" target="_blank" rel="noopener noreferrer">원문 →</a></div>
+          </article>
+        </div>
+      </section>
+
+      <!-- 기술주 -->
+      <section id="sector-기술주" class="sector-section">
+        <div class="sector-header">
+          <div class="sector-title-wrap"><span class="sector-dot" style="background:#185FA5;"></span><h2>기술주</h2></div>
+          <span class="sector-count-pill" style="background:#E6F1FB;color:#185FA5;">31건</span>
+        </div>
+        <div class="card-grid">
+          <article class="news-card s-tech">
+            <div>
+              <div class="card-top">
+                <div class="card-head"><span class="card-num">01</span><h3 class="card-title">미국 Hyperscaler, AI 인프라 투자 부담으로 통신 버블의 2배 초과 전망</h3></div>
+                <span class="badge badge-ai">AI</span>
+              </div>
+              <ul class="card-bullets">
+                <li>Morgan Stanley는 미국 Hyperscaler의 CapEx가 내년 매출의 67%로 정점을 찍으며 통신 버블 당시의 2배를 넘길 것으로 분석했다.</li>
+                <li>Microsoft, Alphabet, Amazon, Oracle 등은 US GAAP 현금흐름표상 CapEx를 우회하는 금융 리스 방식으로 부채를 숨기고 있다.</li>
+                <li>Hyperscaler와 SpaceX가 2027~2028년 미국 기업 CapEx의 절반 이상을 차지하며 Russell 1000 자본집약도는 40년 만에 최고치인 13%로 예상된다.</li>
+              </ul>
+            </div>
+            <div class="card-footer"><span class="domain">ft.com</span><a class="source-link" href="https://www.ft.com/content/006386b2-a53a-4d03-9504-eed5fc8b60a7" target="_blank" rel="noopener noreferrer">원문 →</a></div>
+          </article>
+
+          <article class="news-card s-tech">
+            <div>
+              <div class="card-top">
+                <div class="card-head"><span class="card-num">02</span><h3 class="card-title">AI 불안감, 해고 우려 넘어 인류 실존적 공포로 확산</h3></div>
+                <span class="badge badge-ai">AI</span>
+              </div>
+              <ul class="card-bullets">
+                <li>Modern Health 조사에서 직장인 2,000명 중 43%가 업무 관련 AI 불안을 호소했고 APA 조사에선 심리학자의 59%가 환자의 AI 고민을 접했다.</li>
+                <li>Challenger, Gray &amp; Christmas에 따르면 2026년 미국에서 AI 사유 해고는 142,393명으로 전년 대비 160% 급증했다.</li>
+                <li>전문가들은 AI 검색 기능 끄기와 관련 뉴스 노출 제한 등 통제 가능한 요인부터 관리할 것을 권고했다.</li>
+              </ul>
+            </div>
+            <div class="card-footer"><span class="domain">reuters.com</span><a class="source-link" href="https://www.reuters.com/business/healthcare-pharmaceuticals/ai-anxiety-moves-layoff-worries-existential-fears-2026-12-16/" target="_blank" rel="noopener noreferrer">원문 →</a></div>
+          </article>
+
+          <article class="news-card s-tech">
+            <div>
+              <div class="card-top">
+                <div class="card-head"><span class="card-num">03</span><h3 class="card-title">Anthropic, TeraWulf의 52.5억달러 데이터센터 금융 이자 일부 보전 합의</h3></div>
+                <span class="badge badge-ai">AI</span>
+              </div>
+              <ul class="card-bullets">
+                <li>Anthropic은 TeraWulf로부터 임차할 데이터센터의 52.5억달러 자금 조달에서 금리 상한선 8.6% 초과분을 대신 부담하기로 했다.</li>
+                <li>거래 상대방이 발행사 이자 비용을 보조하는 첫 사례로 업계 내 순환 금융 우려를 키웠다.</li>
+                <li>한편 Oracle의 2분기 클라우드 인프라 매출은 100억달러로 예상치를 웃돌았고 Microsoft Copilot 주간 활성 사용자는 8,000만 명을 돌파했다.</li>
+              </ul>
+            </div>
+            <div class="card-footer"><span class="domain">bloomberg.com</span><a class="source-link" href="https://www.bloomberg.com/news/newsletters/2026-12-16/anthropic-helps-cover-interest-on-5-25-billion-terawulf-data-center-deal" target="_blank" rel="noopener noreferrer">원문 →</a></div>
+          </article>
+
+          <article class="news-card s-tech">
+            <div>
+              <div class="card-top">
+                <div class="card-head"><span class="card-num">04</span><h3 class="card-title">OpenAI, 주요 웹사이트의 ChatGPT AI 에이전트 차단율 절반 이상 축소</h3></div>
+                <span class="badge badge-ai">AI</span>
+              </div>
+              <ul class="card-bullets">
+                <li>OpenAI는 11월 수주 만에 인터넷 상위 1,000개 웹사이트의 ChatGPT 봇 차단율을 절반 이상 낮췄다고 밝혔다.</li>
+                <li>Amazon, eBay, United Airlines 등의 전면 차단 움직임 속에 정당한 AI 에이전트 방문을 증명하는 인증 솔루션을 개발 중이다.</li>
+                <li>결제 단계에서 사용자 명시적 승인을 거치는 인간 개입 승인 도입을 위해 Shopify와 협의하고 있다.</li>
+              </ul>
+            </div>
+            <div class="card-footer"><span class="domain">bloomberg.com</span><a class="source-link" href="https://www.bloomberg.com/news/articles/2026-12-16/openai-says-more-websites-grant-access-to-chatgpt-ai-agents" target="_blank" rel="noopener noreferrer">원문 →</a></div>
+          </article>
+
+          <article class="news-card s-tech">
+            <div>
+              <div class="card-top">
+                <div class="card-head"><span class="card-num">05</span><h3 class="card-title">National Compute, 일본을 물리적 AI 허브로 삼아 최대 150억달러 투자 추진</h3></div>
+                <span class="badge badge-ai">AI</span>
+              </div>
+              <ul class="card-bullets">
+                <li>Anthropic 초기 투자자 Anjney Midha가 이끄는 National Compute가 일본 물리적 AI 허브 구축에 최대 150억달러 투자를 추진한다.</li>
+                <li>내년 50MW를 확보하고 일본 데이터센터 기업들과 협력해 2031년까지 250MW 규모로 용량을 확대할 계획이다.</li>
+                <li>약 1,100개 기업·연구소의 수요를 모아 정밀 제조 생태계와 예측 가능한 규제 환경을 갖춘 일본에서 로봇 AI를 키운다는 구상이다.</li>
+              </ul>
+            </div>
+            <div class="card-footer"><span class="domain">asia.nikkei.com</span><a class="source-link" href="https://asia.nikkei.com/editor-s-picks/interview/early-anthropic-investor-bets-on-japan-as-physical-ai-hub?utm_source=telegram&amp;utm_medium=referral&amp;utm_campaign=IC_telegram_channel&amp;utm_content=telegram_channel_posts" target="_blank" rel="noopener noreferrer">원문 →</a></div>
+          </article>
+
+          <article class="news-card s-tech">
+            <div>
+              <div class="card-top">
+                <div class="card-head"><span class="card-num">06</span><h3 class="card-title">OpenAI, 2027년 봄 상장 목표로 2월 말 IPO 서류 제출 검토</h3></div>
+                <span class="badge badge-ai">AI</span>
+              </div>
+              <ul class="card-bullets">
+                <li>The Information에 따르면 OpenAI는 2027년 봄 상장을 위해 2월 말 IPO 서류 제출을 준비 중이다.</li>
+                <li>거시경제 상황과 시장 안정성에 따라 일정이 변동될 수 있으며 경쟁사 Anthropic은 이미 11월 상장을 마쳤다.</li>
+                <li>앞서 Financial Times는 OpenAI가 상장 전 기업가치 약 1.2조달러 규모의 신규 투자 유치를 논의했다고 보도했다.</li>
+              </ul>
+            </div>
+            <div class="card-footer"><span class="domain">breakingthenews.net</span><a class="source-link" href="https://breakingthenews.net/Article/OpenAI-said-to-consider-IPO-filing-in-late-February/67789957" target="_blank" rel="noopener noreferrer">원문 →</a></div>
+          </article>
+
+          <article class="news-card s-tech">
+            <div>
+              <div class="card-top">
+                <div class="card-head"><span class="card-num">07</span><h3 class="card-title">AppLovin, 대규모 자본지출 없는 AI 수혜주로 Mizuho 매수 의견 획득</h3></div>
+                <span class="badge badge-ai">AI</span>
+              </div>
+              <ul class="card-bullets">
+                <li>Mizuho는 AppLovin에 대해 투자의견 Outperform과 목표주가 550달러로 분석을 개시했다.</li>
+                <li>대규모 CapEx 없이 약 84% 조정 EBITDA 마진을 기록하며 2028년 91억달러의 잉여현금흐름을 창출할 것으로 전망했다.</li>
+                <li>리테일·이커머스 광고가 연 50% 성장해 2028년 매출의 14%를 차지할 것으로 보이며 주가는 2028년 예상 이익 기준 17배 수준이다.</li>
+              </ul>
+            </div>
+            <div class="card-footer"><span class="domain">barrons.com</span><a class="source-link" href="https://www.barrons.com/articles/applovin-stock-price-ai-mizuho-advertising-73f53a47" target="_blank" rel="noopener noreferrer">원문 →</a></div>
+          </article>
+
+          <article class="news-card s-tech">
+            <div>
+              <div class="card-top">
+                <div class="card-head"><span class="card-num">08</span><h3 class="card-title">Samsung Electronics, 미국 내 신규 공장 3곳 건설 포함 총 1,330억달러 투자 발표</h3></div>
+                <span class="badge badge-semi">반도체</span>
+              </div>
+              <ul class="card-bullets">
+                <li>Samsung Electronics는 미국 내 신규 반도체 공장 3곳 건설에 약 750억달러를 투입해 총 투자 계획을 1,330억달러로 확대했다.</li>
+                <li>신규 공장은 고대역폭메모리(HBM) 기술 등에 쓰이는 로직 칩을 생산할 예정이다.</li>
+                <li>전영현 DS부문장은 기존 370억달러 이상 계획을 대폭 상향하며 미국 내 첨단 반도체 공급망을 강화할 것이라고 밝혔다.</li>
+              </ul>
+            </div>
+            <div class="card-footer"><span class="domain">wsj.com</span><a class="source-link" href="https://www.wsj.com/tech/samsung-raises-u-s-semiconductor-investment-plans-to-133-billion-30703090" target="_blank" rel="noopener noreferrer">원문 →</a></div>
+          </article>
+
+          <article class="news-card s-tech">
+            <div>
+              <div class="card-top">
+                <div class="card-head"><span class="card-num">09</span><h3 class="card-title">Google, 보안 자회사 Wiz 통해 최강 사이버 보안 모델 Gemini Titanium 상용화</h3></div>
+                <span class="badge badge-ai">AI</span>
+              </div>
+              <ul class="card-bullets">
+                <li>Google은 사이버 보안 특화 AI 모델 Gemini Titanium을 출시하고 320억달러에 인수한 Wiz를 통해 기업 고객에게 공급한다.</li>
+                <li>사전 테스트에서 기존 모델로 400시간 이상 찾지 못한 취약점을 10시간 만에 추가 발견했고 외부 연구원들은 미지의 치명적 취약점 100건 이상을 찾아냈다.</li>
+                <li>Wells Fargo는 AI가 유발하는 보안 위협에 대응하기 위해 2031년까지 사이버 관련 AI 지출이 6배 늘어날 것으로 전망했다.</li>
+              </ul>
+            </div>
+            <div class="card-footer"><span class="domain">cnbc.com</span><a class="source-link" href="https://www.cnbc.com/2026/12/16/google-gemini-titanium-cybersecurity-ai-wiz.html" target="_blank" rel="noopener noreferrer">원문 →</a></div>
+          </article>
+
+          <article class="news-card s-tech">
+            <div>
+              <div class="card-top">
+                <div class="card-head"><span class="card-num">10</span><h3 class="card-title">AI ASIC 시장, 2027년 출하량 2배 증가 전망 속 전력·자금 조달이 변수 부상</h3></div>
+                <span class="badge badge-ai">AI</span>
+              </div>
+              <ul class="card-bullets">
+                <li>시장조사기관들은 2027년 ASIC 공급이 2배 늘고 2028년 범용 GPU를 제칠 것으로 보지만 Broadcom은 2028년 부지 중 약 60%만 완전 가동을 예상했다.</li>
+                <li>Nscale은 자금 미확보로 데이터센터 건설을 중단했고 2026년 AI 칩 담보 금융 조달 규모는 2,320억달러에 달했다.</li>
+                <li>대만 ASIC 업계는 Google·AWS 등 현금흐름이 탄탄한 CSP가 주 수요처여서 일정 지연일 뿐 수요 소멸은 아니라고 평가했다.</li>
+              </ul>
+            </div>
+            <div class="card-footer"><span class="domain">digitimes.com</span><a class="source-link" href="https://www.digitimes.com/news/a20261216PD235/asic-shipments-2028-2027-financing.html" target="_blank" rel="noopener noreferrer">원문 →</a></div>
+          </article>
+
+          <article class="news-card s-tech">
+            <div>
+              <div class="card-top">
+                <div class="card-head"><span class="card-num">11</span><h3 class="card-title">TSMC, 2nm 공정 SRAM 셀 전류 7% 개선 및 차세대 A14 셀 소형화 달성</h3></div>
+                <span class="badge badge-semi">반도체</span>
+              </div>
+              <ul class="card-bullets">
+                <li>TSMC는 양산 중인 2nm(N2) 플랫폼의 수율 손실 없이 SRAM 셀 전류를 7% 높였고 3분기 웨이퍼 매출 비중을 8%로 확대했다.</li>
+                <li>차세대 A14 공정은 0.017제곱마이크로미터 미만 비트셀을 구현하며 N2 대비 속도 10~15% 향상 또는 전력 25~30% 절감을 제공한다.</li>
+                <li>A14 시험 생산은 2027년, 양산은 2028년 예정이며 C.C. Wei CEO는 고객 활동이 이미 N2를 넘어섰다고 밝혔다.</li>
+              </ul>
+            </div>
+            <div class="card-footer"><span class="domain">digitimes.com</span><a class="source-link" href="https://www.digitimes.com/news/a20261216VL222/tsmc-sram-2nm-production-manufacturing.html" target="_blank" rel="noopener noreferrer">원문 →</a></div>
+          </article>
+
+          <article class="news-card s-tech">
+            <div>
+              <div class="card-top">
+                <div class="card-head"><span class="card-num">12</span><h3 class="card-title">대만 AI 서버 공급사 13곳, 11월 합산 매출 전년 대비 123.4% 급증</h3></div>
+                <span class="badge badge-ai">AI</span>
+              </div>
+              <ul class="card-bullets">
+                <li>대만 상장 AI 서버 공급사 13곳의 11월 합산 매출은 NT$1,005.6억(약 30.4억달러)으로 전년 대비 123.4% 증가했다.</li>
+                <li>CCL 제조사 3곳과 ASIC 디자인 서비스 업체 3곳이 전체 매출 증가분의 70.4%를 견인했다.</li>
+                <li>ASIC 서비스 부문은 209.3%, CCL 업체는 177.8%, IC 기판 3사는 71.6%, 테스트 4사는 56.3% 각각 성장했다.</li>
+              </ul>
+            </div>
+            <div class="card-footer"><span class="domain">digitimes.com</span><a class="source-link" href="https://www.digitimes.com/news/a20261215VL222/asic-ccl-revenue-growth-taiwan-monthly-tracker.html" target="_blank" rel="noopener noreferrer">원문 →</a></div>
+          </article>
+
+          <article class="news-card s-tech">
+            <div>
+              <div class="card-top">
+                <div class="card-head"><span class="card-num">13</span><h3 class="card-title">Nvidia, Wall Street 금융사 지원 통해 Anthropic에 170억달러 칩 판매 임박</h3></div>
+                <span class="badge badge-ai">AI</span>
+              </div>
+              <ul class="card-bullets">
+                <li>Nvidia는 5,000억달러 규모 Wall Street 파트너십의 첫 사례로 Anthropic에 170억달러 첨단 칩 판매를 논의 중이다.</li>
+                <li>Apollo Global, Blackstone, Goldman Sachs가 특수 금융을 제공하고 Nvidia는 칩 잔존가치의 최대 25%를 보증한다.</li>
+                <li>Nvidia 주가는 Jensen Huang 스캔들과 수출 통제 위반 조사 여파로 10월 고점 대비 50% 이상 하락한 상태다.</li>
+              </ul>
+            </div>
+            <div class="card-footer"><span class="domain">ft.com</span><a class="source-link" href="https://www.ft.com/content/37126882-07b0-4905-be2b-3f07de47f34e?syn-25a6b1a6=1" target="_blank" rel="noopener noreferrer">원문 →</a></div>
+          </article>
+
+          <article class="news-card s-tech">
+            <div>
+              <div class="card-top">
+                <div class="card-head"><span class="card-num">14</span><h3 class="card-title">Cloudflare, 86억 달러 규모 AI 대형 계약 체결로 성장세 부각</h3></div>
+                <span class="badge badge-ai">AI</span>
+              </div>
+              <ul class="card-bullets">
+                <li>Cloudflare는 미국 AI 기업과 7년간 86억 달러가 넘는 사상 최대 계약을 체결하고 Cloudflare Everywhere를 시작했다.</li>
+                <li>Stifel은 향후 수년간 25~30% 매출 성장과 영업이익률·잉여현금흐름 확대를 전망했다.</li>
+                <li>4분기 및 연간 실적 가이던스 상향 속에 화요일 주가는 10.3% 급등한 343.54달러에 마감했다.</li>
+              </ul>
+            </div>
+            <div class="card-footer"><span class="domain">barrons.com</span><a class="source-link" href="https://www.barrons.com/articles/cloudflare-stock-growth-bull-case-d8ae65ba" target="_blank" rel="noopener noreferrer">원문 →</a></div>
+          </article>
+
+          <article class="news-card s-tech">
+            <div>
+              <div class="card-top">
+                <div class="card-head"><span class="card-num">15</span><h3 class="card-title">WSJ, AI로 인한 실질적 일자리 감소 원인은 조용한 채용 동결</h3></div>
+                <span class="badge badge-ai">AI</span>
+              </div>
+              <ul class="card-bullets">
+                <li>AI 확산에 따른 고용 위축은 정리해고보다 결원 미충원과 인력 동결 등 조용한 채용 중단 형태로 진행되고 있다.</li>
+                <li>ServiceNow는 해고 없이 올해 예정됐던 9,500명 증원을 멈췄고 Anthropic 고객사 58곳 중 3분의 2가 채용을 줄였다고 답했다.</li>
+                <li>ChatGPT 출시 후 2년 반 동안 AI 노출 산업에서 신입 일자리가 15만 9,000개 감소했다.</li>
+              </ul>
+            </div>
+            <div class="card-footer"><span class="domain">wsj.com</span><a class="source-link" href="https://www.wsj.com/tech/ai/ai-job-market-3f8b974b" target="_blank" rel="noopener noreferrer">원문 →</a></div>
+          </article>
+
+          <article class="news-card s-tech">
+            <div>
+              <div class="card-top">
+                <div class="card-head"><span class="card-num">16</span><h3 class="card-title">Micron Technology, 2027년 메모리 가격 정점 및 CXMT 추격 직면</h3></div>
+                <span class="badge badge-semi">반도체</span>
+              </div>
+              <ul class="card-bullets">
+                <li>FactSet 기준 Micron의 회계연도 1분기 매출은 618억 달러, 순이익은 432억 달러로 사상 최대치가 예상된다.</li>
+                <li>Bernstein은 2027년 말 DRAM 상승세가 둔화하고 하반기 NAND 가격이 하락 전환할 것으로 내다봤다.</li>
+                <li>중국 CXMT가 글로벌 DRAM 점유율 9%로 추격하는 가운데 Micron은 장기 공급 계약 26건으로 실적 방어에 나섰다.</li>
+              </ul>
+            </div>
+            <div class="card-footer"><span class="domain">digitimes.com</span><a class="source-link" href="https://www.digitimes.com/news/a20261215VL221/micron-2027-dram-price-cxmt.html" target="_blank" rel="noopener noreferrer">원문 →</a></div>
+          </article>
+
+          <article class="news-card s-tech">
+            <div>
+              <div class="card-top">
+                <div class="card-head"><span class="card-num">17</span><h3 class="card-title">SK hynix, 범용 메모리 후공정 거점으로 말레이시아 낙점</h3></div>
+                <span class="badge badge-semi">반도체</span>
+              </div>
+              <ul class="card-bullets">
+                <li>SK hynix가 패키징·테스트·모듈 조립을 아우르는 범용 메모리 후공정 거점을 말레이시아에 건설할 계획이다.</li>
+                <li>국내 HBM 생산라인 증설에 따른 인력과 클린룸 부족을 보완하고 범용 DRAM 병목을 해소하기 위한 조치다.</li>
+                <li>향후 한국 청주·미국 인디애나(HBM)와 중국 충칭·우시·말레이시아(범용 메모리)의 이원화 체제로 재편될 전망이다.</li>
+              </ul>
+            </div>
+            <div class="card-footer"><span class="domain">digitimes.com</span><a class="source-link" href="https://www.digitimes.com/news/a20261216PD202/sk-hynix-osat-production-manufacturing-labor.html?chid=10" target="_blank" rel="noopener noreferrer">원문 →</a></div>
+          </article>
+
+          <article class="news-card s-tech">
+            <div>
+              <div class="card-top">
+                <div class="card-head"><span class="card-num">18</span><h3 class="card-title">Oracle, 미국 AI 칩 수출 통제 강화로 고객사에 133억 달러 환불</h3></div>
+                <span class="badge badge-ai">AI</span>
+              </div>
+              <ul class="card-bullets">
+                <li>미국 상무부의 대중국 해외 AI 칩 접근 제한으로 Oracle이 계약을 파기하고 고객사 선수금 약 133억 달러를 환불할 예정이다.</li>
+                <li>Hilary Maxson CFO는 규제를 준수하는 신규 계약을 더 나은 조건으로 체결해 차액을 전액 만회했다고 밝혔다.</li>
+                <li>그간 Alibaba, ByteDance, Tencent 등은 동남아시아 데이터센터를 통해 Nvidia 첨단 칩을 활용해 왔다.</li>
+              </ul>
+            </div>
+            <div class="card-footer"><span class="domain">ft.com</span><a class="source-link" href="https://www.ft.com/content/00e1b0e3-8b59-4d4b-8d4c-5c09c3a7ee01?syn-25a6b1a6=1" target="_blank" rel="noopener noreferrer">원문 →</a></div>
+          </article>
+
+          <article class="news-card s-tech">
+            <div>
+              <div class="card-top">
+                <div class="card-head"><span class="card-num">19</span><h3 class="card-title">동방재부망 , MLCC 공급 부족에 Murata 1조 엔 투자 계획 상향 여지</h3></div>
+                <span class="badge badge-ai">AI</span>
+              </div>
+              <ul class="card-bullets">
+                <li>Murata Manufacturing의 Nakajima Norio 사장은 MLCC 관련 1조 엔 투자 계획이 상향 조정될 여지가 있다고 밝혔다.</li>
+                <li>공급 부족 속에서 AI를 활용해 생산 효율을 높일 경우 추가 투자를 단행할 가능성이 있다고 설명했다.</li>
+                <li>현재 MLCC 수주 물량이 공급 능력을 크게 초과하고 있다고 덧붙였다.</li>
+              </ul>
+            </div>
+            <div class="card-footer"><span class="domain">finance.eastmoney.com</span><a class="source-link" href="https://finance.eastmoney.com/a/202612163956654688.html" target="_blank" rel="noopener noreferrer">원문 →</a></div>
+          </article>
+
+          <article class="news-card s-tech">
+            <div>
+              <div class="card-top">
+                <div class="card-head"><span class="card-num">20</span><h3 class="card-title">Oracle, 추가 자금 조달 중단 선언하며 투자자 안심시켜</h3></div>
+                <span class="badge badge-ai">AI</span>
+              </div>
+              <ul class="card-bullets">
+                <li>Oracle 경영진은 AI 인프라 구축을 위해 추가 주식 발행이나 차입을 하지 않겠다고 약속하며 화요일 주가가 급등했다.</li>
+                <li>지난 6개월간 약 400억 달러를 조달했으나 5년물 회사채 스프레드가 3.3%포인트에 달해 조달 한계에 직면했다.</li>
+                <li>고객사 선수금 약 400억 달러와 고객 자체 하드웨어 구매 450억 달러로 설비투자를 충당해 2028회계연도 하반기 흑자 전환을 목표한다.</li>
+              </ul>
+            </div>
+            <div class="card-footer"><span class="domain">barrons.com</span><a class="source-link" href="https://www.barrons.com/articles/oracle-stock-debt-ai-3b2bb10b" target="_blank" rel="noopener noreferrer">원문 →</a></div>
+          </article>
+
+          <article class="news-card s-tech">
+            <div>
+              <div class="card-top">
+                <div class="card-head"><span class="card-num">21</span><h3 class="card-title">TSMC, 미국 텍사스주 브래조스 카운티에 226억 달러 반도체 공장 부지 선정</h3></div>
+                <span class="badge badge-semi">반도체</span>
+              </div>
+              <ul class="card-bullets">
+                <li>TSMC가 미국 텍사스주 남동부 브래조스 카운티에 226억 달러 규모 반도체 공장 부지를 선정했다.</li>
+                <li>텍사스 주정부는 2.6억 달러 이상 보조금을 지원하며 1단계 공사로 2,099개 신규 일자리가 창출될 전망이다.</li>
+                <li>TSMC는 미국 내 총 2,650억 달러 투자를 약속했고 Elon Musk의 Terafab 협력은 생산 통제권을 전제로 논의 중이다.</li>
+              </ul>
+            </div>
+            <div class="card-footer"><span class="domain">bloomberg.com</span><a class="source-link" href="https://www.bloomberg.com/news/articles/2026-12-16/tsmc-picks-site-for-22-6-billion-chipmaking-plant-in-texas" target="_blank" rel="noopener noreferrer">원문 →</a></div>
+          </article>
+
+          <article class="news-card s-tech">
+            <div>
+              <div class="card-top">
+                <div class="card-head"><span class="card-num">22</span><h3 class="card-title">SmartNews, 생성형 AI 타격으로 기업가치 80% 이상 급락하며 도쿄 증시 상장</h3></div>
+                <span class="badge badge-ai">AI</span>
+              </div>
+              <ul class="card-bullets">
+                <li>2021년 가치 20억달러였던 일본 유니콘 SmartNews가 도쿄 IPO에서 약 2.7억달러로 평가되며 정점 대비 80% 이상 급락했다.</li>
+                <li>상장 첫날 공모가 대비 20% 이상 내린 데 이어 수요일에도 10% 하락해 시가총액이 306억엔으로 축소됐다.</li>
+                <li>AI 뉴스 요약과 챗봇 확산으로 사업 모델이 위협받는 가운데 2025년 매출 성장률은 8%로 신규 상장사 평균(37%)을 크게 밑돌았다.</li>
+              </ul>
+            </div>
+            <div class="card-footer"><span class="domain">bloomberg.com</span><a class="source-link" href="https://www.bloomberg.com/news/articles/2026-12-16/japan-unicorn-s-80-valuation-cut-is-a-lesson-in-the-power-of-ai" target="_blank" rel="noopener noreferrer">원문 →</a></div>
+          </article>
+
+          <article class="news-card s-tech">
+            <div>
+              <div class="card-top">
+                <div class="card-head"><span class="card-num">23</span><h3 class="card-title">LG이노텍, AI 반도체 기판 사업에 2030년까지 약 3조 원 투자</h3></div>
+                <span class="badge badge-ai">AI</span>
+              </div>
+              <ul class="card-bullets">
+                <li>LG이노텍은 AI 가속기·서버용 고부가 반도체 기판 확대를 위해 2030년까지 약 3조 원(약 22억 달러)을 투자한다.</li>
+                <li>국내 신규 FC-BGA 공장에 1.1조 원, 베트남 하이퐁 법인에 1.2조 원, 기존 국내 설비 고도화에 7,000억 원을 투입한다.</li>
+                <li>2027년 AI 서버용 기판 양산에 이어 2028년 글래스코어 기판 양산을 목표로 잡았으나 장비 납기 지연이 변수로 꼽힌다.</li>
+              </ul>
+            </div>
+            <div class="card-footer"><span class="domain">digitimes.com</span><a class="source-link" href="https://www.digitimes.com/news/a20261216VL205/lg-innotek-fc-bga-substrate-investment-production.html?chid=10" target="_blank" rel="noopener noreferrer">원문 →</a></div>
+          </article>
+
+          <article class="news-card s-tech">
+            <div>
+              <div class="card-top">
+                <div class="card-head"><span class="card-num">24</span><h3 class="card-title">메모리 가격 랠리 정점 근접, 2027년 말 서버 DRAM 가격 하락 전망</h3></div>
+                <span class="badge badge-semi">반도체</span>
+              </div>
+              <ul class="card-bullets">
+                <li>메모리 가격이 사상 최고치에 도달한 가운데 2027년부터 DRAM 상승세가 둔화해 연말에는 하락 전환이 예상된다.</li>
+                <li>서버용 DDR5 RDIMM은 2027년 3분기까지 견조하겠으나 4분기 3% 이내 조정, 스마트폰용 NAND는 10~15% 추가 하락이 전망된다.</li>
+                <li>가격 급등 여파로 2027년 리퍼비시 중고 DRAM 탑재 스마트폰 출하량이 5,000만 대를 넘어설 것으로 추산된다.</li>
+              </ul>
+            </div>
+            <div class="card-footer"><span class="domain">digitimes.com</span><a class="source-link" href="https://www.digitimes.com/news/a20261216PD223/dram-nand-ssd-price-demand-2027.html" target="_blank" rel="noopener noreferrer">원문 →</a></div>
+          </article>
+
+          <article class="news-card s-tech">
+            <div>
+              <div class="card-top">
+                <div class="card-head"><span class="card-num">25</span><h3 class="card-title">STMicroelectronics, AWS와 수십억 달러 규모 AI 데이터센터용 레이저 공급 계약 체결</h3></div>
+                <span class="badge badge-ai">AI</span>
+              </div>
+              <ul class="card-bullets">
+                <li>STMicroelectronics는 AWS와 AI 데이터센터 광인터커넥트용 다년·수십억 달러 규모 InP CW 레이저 공급 계약을 체결했다.</li>
+                <li>지난 2월 첫 계약에 이은 두 번째 협약으로 고성능 컴퓨팅 및 AI 워크로드를 지원한다.</li>
+                <li>회사는 AWS에 7년간 주당 40.7966달러에 보통주 최대 1,360만 주를 매입할 수 있는 신주인수권을 발행했다.</li>
+              </ul>
+            </div>
+            <div class="card-footer"><span class="domain">breakingthenews.net</span><a class="source-link" href="https://breakingthenews.net/Article/AWS-STMicroelectronics-sign-multi-billion-laser-supply-deal/67783538" target="_blank" rel="noopener noreferrer">원문 →</a></div>
+          </article>
+
+          <article class="news-card s-tech">
+            <div>
+              <div class="card-top">
+                <div class="card-head"><span class="card-num">26</span><h3 class="card-title">미국 반도체주, 트럼프 대통령 대중 칩 수출 개방 보도에 야간 거래서 일제히 반등</h3></div>
+                <span class="badge badge-semi">반도체</span>
+              </div>
+              <ul class="card-bullets">
+                <li>중국 신화통신이 미·중 반도체 협력 합의를 보도하며 야간 거래에서 Micron·AMD가 3%, Intel·Broadcom·Nvidia가 2%씩 올랐다.</li>
+                <li>다만 Bank of America는 2027년 최선호 종목을 Nvidia에서 Broadcom으로 교체하고 단기 10% 추가 하락 가능성을 제시했다.</li>
+                <li>전문가들은 미국이 H200 수출에 25% 관세 등 규제를 유지하고 있어 중국 측 발표를 외교적 수사로 해석해야 한다고 지적했다.</li>
+              </ul>
+            </div>
+            <div class="card-footer"><span class="domain">finance.yahoo.com</span><a class="source-link" href="https://finance.yahoo.com/markets/stocks/articles/nvda-avgo-mu-amd-jump-074436172.html" target="_blank" rel="noopener noreferrer">원문 →</a></div>
+          </article>
+
+          <article class="news-card s-tech">
+            <div>
+              <div class="card-top">
+                <div class="card-head"><span class="card-num">27</span><h3 class="card-title">Axios, 주요 소프트웨어 공급업체의 미흡한 AI 암호화 전환이 보안 약점</h3></div>
+                <span class="badge badge-ai">AI</span>
+              </div>
+              <ul class="card-bullets">
+                <li>보안 업체 Gimble 분석 결과 조사 기업 1,669곳 중 약 94%가 새 AI 내성 암호화 표준 미지원 외부 서버에 의존하고 있다.</li>
+                <li>Docusign, Slack, Stripe, GitHub API 일부 서버가 미적용 상태이며 Stripe는 이달 말 전면 지원을 완료할 계획이다.</li>
+                <li>반면 Salesforce는 정부와 업계의 경고 이후 로그인 서버 암호화 업그레이드를 지난 토요일 완료했다.</li>
+              </ul>
+            </div>
+            <div class="card-footer"><span class="domain">axios.com</span><a class="source-link" href="https://www.axios.com/2026/12/16/ai-encryption-weak-link-software-vendors" target="_blank" rel="noopener noreferrer">원문 →</a></div>
+          </article>
+
+          <article class="news-card s-tech">
+            <div>
+              <div class="card-top">
+                <div class="card-head"><span class="card-num">28</span><h3 class="card-title">Nvidia, 49거래일 만에 시가총액 3조 달러 증발하며 역대급 하락 기록</h3></div>
+                <span class="badge badge-risk">경고/리스크</span>
+              </div>
+              <ul class="card-bullets">
+                <li>Nvidia 주가가 10월 6일 고점 이후 49거래일 만에 51% 급락하며 시가총액 3조 달러 이상이 증발했다.</li>
+                <li>최근 10주 중 9주간 하락해 2008년 10월 이후 최대 주간 낙폭을 기록했으며 하루 평균 611억 달러씩 시총이 줄었다.</li>
+                <li>시장은 AI 성장성 선반영 여부와 고객사 투자 지속성, 경쟁 심화 및 CEO 논란을 우려하고 있다.</li>
+              </ul>
+            </div>
+            <div class="card-footer"><span class="domain">finance.yahoo.com</span><a class="source-link" href="https://finance.yahoo.com/markets/article/nvidias-3-trillion-wipeout-in-just-49-sessions-is-one-for-the-history-books-102422016.html" target="_blank" rel="noopener noreferrer">원문 →</a></div>
+          </article>
+
+          <article class="news-card s-tech">
+            <div>
+              <div class="card-top">
+                <div class="card-head"><span class="card-num">29</span><h3 class="card-title">McKinsey, CEO들이 AI의 최대 가치인 수익성 있는 성장을 과소평가한다고 지적</h3></div>
+                <span class="badge badge-ai">AI</span>
+              </div>
+              <ul class="card-bullets">
+                <li>기업 약 90%가 AI를 도입했으나 유의미한 EBIT 수익을 거둔 곳은 6%에 불과하다고 McKinsey는 분석했다.</li>
+                <li>경영진이 단순 비용 절감에만 매몰돼 신시장 개척과 매출 성장 기회를 놓치고 있다는 지적이다.</li>
+                <li>선도 기업들은 투자 1달러당 3달러의 추가 EBITDA 창출을 목표로 성장 엔진을 구축하고 있다.</li>
+              </ul>
+            </div>
+            <div class="card-footer"><span class="domain">fortune.com</span><a class="source-link" href="https://fortune.com/2026/12/16/ceos-ai-growth-not-efficiency-mckinsey-reis-freundt/" target="_blank" rel="noopener noreferrer">원문 →</a></div>
+          </article>
+
+          <article class="news-card s-tech">
+            <div>
+              <div class="card-top">
+                <div class="card-head"><span class="card-num">30</span><h3 class="card-title">WSJ, AI 에이전트 부상으로 기업용 소프트웨어 산업 근본적 재편</h3></div>
+                <span class="badge badge-ai">AI</span>
+              </div>
+              <ul class="card-bullets">
+                <li>AI의 기존 소프트웨어 대체 우려(SaaSpocalypse) 속에 주요 SaaS 주가가 1년간 고점 대비 30% 이상 하락했다.</li>
+                <li>Coatue는 개별 앱이 사라지고 통합 데이터 위에서 지능 엔진이 맞춤형 화면을 생성하는 구조로 재편될 것으로 봤다.</li>
+                <li>Databricks는 Unity Ontology를 공개하고 기업가치 2,360억 달러에 40억 달러 투자 유치를 추진 중이다.</li>
+              </ul>
+            </div>
+            <div class="card-footer"><span class="domain">wsj.com</span><a class="source-link" href="https://www.wsj.com/cio-journal/business-software-as-we-know-it-is-changing-forever-b43bc518" target="_blank" rel="noopener noreferrer">원문 →</a></div>
+          </article>
+
+          <article class="news-card s-tech">
+            <div>
+              <div class="card-top">
+                <div class="card-head"><span class="card-num">31</span><h3 class="card-title">Apple, Micron Technology와 85억 달러 규모 미국산 메모리 칩 공급 계약 체결</h3></div>
+                <span class="badge badge-semi">반도체</span>
+              </div>
+              <ul class="card-bullets">
+                <li>Apple과 Micron이 자체 5G 모뎀 탑재 메모리 칩 생산을 위해 85억 달러 규모 파트너십을 체결했다.</li>
+                <li>Micron은 버지니아주 매너서스 공장에서 미국 최초의 1-알파 공정 저전력 DRAM(LPDDR5X)을 2028년부터 양산한다.</li>
+                <li>Micron은 매너서스에 10억 달러 이상을 추가 투자하며 Apple은 6,000억 달러 미국 투자 약속의 일환이라고 밝혔다.</li>
+              </ul>
+            </div>
+            <div class="card-footer"><span class="domain">breakingthenews.net</span><a class="source-link" href="https://breakingthenews.net/Article/Apple-Micron-sign-dollar8.5B-memory-chip-deal/67788422" target="_blank" rel="noopener noreferrer">원문 →</a></div>
+          </article>
+        </div>
+      </section>
+
+      <!-- 경기소비재 -->
+      <section id="sector-경기소비재" class="sector-section">
+        <div class="sector-header">
+          <div class="sector-title-wrap"><span class="sector-dot" style="background:#993556;"></span><h2>경기소비재</h2></div>
+          <span class="sector-count-pill" style="background:#FCE8EE;color:#993556;">2건</span>
+        </div>
+        <div class="card-grid">
+          <article class="news-card s-con">
+            <div>
+              <div class="card-top">
+                <div class="card-head"><span class="card-num">01</span><h3 class="card-title">EU 의장국 아일랜드, 전기차 보조금 우대 대상에서 한·일산 자동차 부품 제외 제안</h3></div>
+                <span class="badge badge-ev">배터리/EV</span>
+              </div>
+              <ul class="card-bullets">
+                <li>EU 순환의장국 아일랜드가 전기차 보조금 법안 초안에서 한국과 일본산 자동차 부품을 역내산 요건에서 제외하자고 제안했다.</li>
+                <li>11월 수정안에서 후퇴한 조치로 터키도 제외됐으며 프랑스가 역내 제조품 한정 기조를 강하게 밀어붙였다.</li>
+                <li>유럽의회 별도 초안에는 한·일 부품(배터리 제외)이 포함돼 있어 내년 초 기관 간 최종 협상이 예정돼 있다.</li>
+              </ul>
+            </div>
+            <div class="card-footer"><span class="domain">asia.nikkei.com</span><a class="source-link" href="https://asia.nikkei.com/business/automobiles/eu-weighs-excluding-japan-south-korea-auto-parts-from-ev-incentives?utm_source=telegram&amp;utm_medium=referral&amp;utm_campaign=IC_telegram_channel&amp;utm_content=telegram_channel_posts" target="_blank" rel="noopener noreferrer">원문 →</a></div>
+          </article>
+
+          <article class="news-card s-con">
+            <div>
+              <div class="card-top">
+                <div class="card-head"><span class="card-num">02</span><h3 class="card-title">Bloomberg, AI 쇼핑 확산으로 유통업체 고객 충성도 약화 위협</h3></div>
+                <span class="badge badge-ai">AI</span>
+              </div>
+              <ul class="card-bullets">
+                <li>Mirakl 설문에서 소비자 절반 가까이가 AI가 더 저렴한 대안을 찾으면 기존 유통업체 충성도가 낮아진다고 답했다.</li>
+                <li>블랙프라이데이 온라인 쇼핑객의 절반이 AI 어시스턴트를 활용했으며 72%는 품절·오래된 가격 등 오류를 경험했다.</li>
+                <li>신뢰할 수 있는 정확한 가격·재고 데이터를 갖춘 유통업체만이 AI 쇼핑 시대의 승자가 될 것이라고 강조했다.</li>
+              </ul>
+            </div>
+            <div class="card-footer"><span class="domain">bloomberg.com</span><a class="source-link" href="https://www.bloomberg.com/news/articles/2026-12-16/ai-shopping-threatens-retail-loyalty-as-customers-hunt-deals" target="_blank" rel="noopener noreferrer">원문 →</a></div>
+          </article>
+        </div>
+      </section>
+
+      <!-- 금융 -->
+      <section id="sector-금융" class="sector-section">
+        <div class="sector-header">
+          <div class="sector-title-wrap"><span class="sector-dot" style="background:#9A6E00;"></span><h2>금융</h2></div>
+          <span class="sector-count-pill" style="background:#FFF3D0;color:#9A6E00;">10건</span>
+        </div>
+        <div class="card-grid">
+          <article class="news-card s-fin">
+            <div>
+              <div class="card-top">
+                <div class="card-head"><span class="card-num">01</span><h3 class="card-title">미국 초고위험 Junk Bond, 스프레드 급등으로 신용 위험 경고등 점등</h3></div>
+                <span class="badge badge-risk">경고/리스크</span>
+              </div>
+              <ul class="card-bullets">
+                <li>미국 하이일드 시장에서 CCC 등급과 BB 등급 채권 간 스프레드 격차가 1,150bp로 3년 만에 최대치를 기록했다.</li>
+                <li>Breckinridge는 고금리 차환 부담에 따른 부도율 상승을 경고했고 PIMCO는 과거 침체 국면과 유사하다고 분석했다.</li>
+                <li>전체 하이일드 스프레드는 10월 말 이후 71bp 확대된 385bp, 투자적격 등급은 15bp 오른 101bp로 집계됐다.</li>
+              </ul>
+            </div>
+            <div class="card-footer"><span class="domain">reuters.com</span><a class="source-link" href="https://www.reuters.com/legal/transactional/riskiest-us-junk-bonds-signal-mounting-distress-fuel-broader-credit-fears-2026-12-16/" target="_blank" rel="noopener noreferrer">원문 →</a></div>
+          </article>
+
+          <article class="news-card s-fin">
+            <div>
+              <div class="card-top">
+                <div class="card-head"><span class="card-num">02</span><h3 class="card-title">Deutsche Bank 설문조사, 2027년 증시 최대 리스크로 사이버 공격 지목</h3></div>
+                <span class="badge badge-ai">AI</span>
+              </div>
+              <ul class="card-bullets">
+                <li>Deutsche Bank 2027년 글로벌 설문(410명)에서 응답자 55.2%가 대형 사이버 공격을 최대 리스크로 꼽았다.</li>
+                <li>금융권 AI 해킹 경고와 금리 인상 신호가 겹치며 은행 ETF(KBE)가 12거래일 연속 내려 약 14% 급락했다.</li>
+                <li>채권 금리 급등과 금리 인상이 각각 3·4위 리스크로 지목됐고 Nasdaq Composite는 화요일 연간 상승분을 모두 반납했다.</li>
+              </ul>
+            </div>
+            <div class="card-footer"><span class="domain">cnbc.com</span><a class="source-link" href="https://www.cnbc.com/2026/12/16/deutsche-bank-2027-cyber-risk-survey.html" target="_blank" rel="noopener noreferrer">원문 →</a></div>
+          </article>
+
+          <article class="news-card s-fin">
+            <div>
+              <div class="card-top">
+                <div class="card-head"><span class="card-num">03</span><h3 class="card-title">Brookfield, 2030년 한국 투자 목표 500억 달러로 기존 대비 2배 상향</h3></div>
+                <span class="badge badge-ai">AI</span>
+              </div>
+              <ul class="card-bullets">
+                <li>Brookfield한국이 2030년 한국 시장 투자 목표치를 기존 30조 원에서 500억 달러(약 66조 원)로 상향했다.</li>
+                <li>네이버·Nvidia와 추진하는 100억 달러 AI 팩토리 사업에 10억 달러를 투자하며 운용자산이 이미 30조 원에 근접했다.</li>
+                <li>국내 10대 그룹과 복수의 사업 재편 딜을 조율 중이며 IFC서울도 컨티뉴에이션 펀드로 재투자를 이어갈 방침이다.</li>
+              </ul>
+            </div>
+            <div class="card-footer"><span class="domain">news.einfomax.co.kr</span><a class="source-link" href="https://news.einfomax.co.kr/news/articleView.html?idxno=4449871" target="_blank" rel="noopener noreferrer">원문 →</a></div>
+          </article>
+
+          <article class="news-card s-fin">
+            <div>
+              <div class="card-top">
+                <div class="card-head"><span class="card-num">04</span><h3 class="card-title">글로벌 증시, AI 거래 붕괴 및 긴축 우려로 2026년 상승분 반납 위기</h3></div>
+                <span class="badge badge-ai">AI</span>
+              </div>
+              <ul class="card-bullets">
+                <li>MSCI ACWI의 연간 상승률이 8월 14%에서 0.5%로 축소됐고 S&amp;P 500은 1% 미만으로 줄며 한국 Kospi는 6월 이후 반토막 났다.</li>
+                <li>AI 자금 조달 경색 우려와 Fed·ECB·BOE의 추가 긴축 전망 속에 Nvidia 급락이 Nasdaq 100을 약세장 문턱으로 끌어내렸다.</li>
+                <li>반면 AI 비중이 낮은 인도 Nifty 50은 최고치에 근접했고 유럽 증시는 20년 만에 2년 연속 미국을 상회하고 있다.</li>
+              </ul>
+            </div>
+            <div class="card-footer"><span class="domain">bloomberg.com</span><a class="source-link" href="https://www.bloomberg.com/news/articles/2026-12-16/global-stocks-on-brink-of-losing-2026-gains-as-ai-trade-unravels" target="_blank" rel="noopener noreferrer">원문 →</a></div>
+          </article>
+
+          <article class="news-card s-fin">
+            <div>
+              <div class="card-top">
+                <div class="card-head"><span class="card-num">05</span><h3 class="card-title">대만 증시, 국가금융안정기금 개입 관측에 장중 급반등</h3></div>
+                <span class="badge badge-ai">AI</span>
+              </div>
+              <ul class="card-bullets">
+                <li>대만 Taiex 지수가 장 초반 최대 3.5% 하락했다가 2.1% 상승으로 급반전했다.</li>
+                <li>Fubon Securities는 정부 지원 안정기금의 TSMC 매수가 반등을 이끌었을 가능성이 높다고 분석했다.</li>
+                <li>대만 입법원은 목요일 5,000억 대만달러(151억 달러) 규모 안정기금 확대 법안 청문회를 연다.</li>
+              </ul>
+            </div>
+            <div class="card-footer"><span class="domain">bloomberg.com</span><a class="source-link" href="https://www.bloomberg.com/news/articles/2026-12-16/taiwan-stocks-bounce-back-on-suspected-buying-by-government-fund" target="_blank" rel="noopener noreferrer">원문 →</a></div>
+          </article>
+
+          <article class="news-card s-fin">
+            <div>
+              <div class="card-top">
+                <div class="card-head"><span class="card-num">06</span><h3 class="card-title">Ralph Acampora, 현재 증시 매도세가 단순 조정을 넘어 더 심각하다고 진단</h3></div>
+                <span class="badge badge-risk">경고/리스크</span>
+              </div>
+              <ul class="card-bullets">
+                <li>기술적 분석의 대부 Ralph Acampora는 최근 매도세가 당초 예상한 단순 조정보다 훨씬 깊다고 밝혔다.</li>
+                <li>화요일 S&amp;P 500 지수와 다우 지수는 4월 이후 최저치로 하락 마감했다.</li>
+                <li>그는 저가 매수세마저 완전히 포기하는 투매 국면 전까지는 바닥을 논하기 이르다고 진단했다.</li>
+              </ul>
+            </div>
+            <div class="card-footer"><span class="domain">marketwatch.com</span><a class="source-link" href="https://www.marketwatch.com/story/the-godfather-of-technical-analysis-expected-a-stock-market-correction-what-he-sees-now-is-worse-acbc285c" target="_blank" rel="noopener noreferrer">원문 →</a></div>
+          </article>
+
+          <article class="news-card s-fin">
+            <div>
+              <div class="card-top">
+                <div class="card-head"><span class="card-num">07</span><h3 class="card-title">헤지펀드, 24시간 파생상품 시장에서 자금 이동 장벽으로 차익거래 난항</h3></div>
+                <span class="badge badge-fin">금융</span>
+              </div>
+              <ul class="card-bullets">
+                <li>전통 자산 기초 암호화폐 무기한 선물(Perps) 거래량이 11월 사상 최대인 1.1조 달러를 기록했다.</li>
+                <li>주말·야간 은행 결제 중단으로 차익거래 자본 효율성이 떨어지며 미국 6개 주식 선물 주말 유동성이 크게 낮다.</li>
+                <li>Ripple Prime과 FalconX 등 프라임 브로커들이 통합 증거금 및 자금 이동 지원 확대에 나섰다.</li>
+              </ul>
+            </div>
+            <div class="card-footer"><span class="domain">bloomberg.com</span><a class="source-link" href
